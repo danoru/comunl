@@ -25,6 +25,7 @@ import OpenGraph from "../../../src/components/OpenGraph";
 import {
   getDietaryAlerts,
   getEvent,
+  getExistingRSVP,
   getItems,
   getGuests,
   getGuestCount,
@@ -34,6 +35,7 @@ import {
   getDatePoll,
   getDatePollVotes,
 } from "../../../src/lib/db";
+import { inviteCodeMatches, inviteCookie, inviteCookieName } from "../../../src/lib/invite";
 import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
 import type {
@@ -129,7 +131,6 @@ function EventDetail(props: UnlockedEventProps) {
   const [inviteVisible, setInviteVisible] = useState(showInvite);
   const [total, setTotal] = useState(guestCount);
   const { data: session } = useSession();
-  const isAdmin = (session as any)?.isAdmin ?? false;
   const sessionUserId = ((session as any)?.userId as string | undefined) ?? null;
   const isEditor = canEditEvent(event, session);
 
@@ -237,7 +238,7 @@ function EventDetail(props: UnlockedEventProps) {
           >
             ← Events
           </Button>
-          {isAdmin && (
+          {isEditor && (
             <Link href={`/events/${event.id}/admin`} style={{ textDecoration: "none" }}>
               <Button
                 size="small"
@@ -322,7 +323,10 @@ function EventDetail(props: UnlockedEventProps) {
             />
           )}
           <Box sx={{ ml: "auto", alignSelf: "center" }}>
-            <ShareButton title={event.title} />
+            <ShareButton
+              inviteCode={event.isPrivate ? event.inviteCode : null}
+              title={event.title}
+            />
           </Box>
         </Box>
 
@@ -556,18 +560,29 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
   if (!event) return { notFound: true };
 
   // ── Private event access check ────────────────────────────────────────────
-  // Hosts and admins skip the lock: they own the code, they shouldn't need it.
-  if (
-    event.isPrivate &&
-    event.inviteCode &&
-    !canEditEvent(event, await getServerSession(req, res, authOptions))
-  ) {
-    const cookies = parseCookies(req.headers.cookie ?? "");
-    const cookieName = `invite_${eventId}`;
-    const submitted = cookies[cookieName]?.toUpperCase();
-    const valid = submitted === event.inviteCode.toUpperCase();
+  if (event.isPrivate && event.inviteCode) {
+    // Opened from an invite link: remember the unlock on this device, then
+    // redirect so the code doesn't linger in the address bar or history.
+    const linkCode = typeof query.invite === "string" ? query.invite : undefined;
+    if (linkCode && linkCode !== "true" && inviteCodeMatches(event, linkCode)) {
+      res.setHeader("Set-Cookie", inviteCookie(eventId, linkCode));
+      return { redirect: { destination: `/events/${eventId}?invite=true`, permanent: false } };
+    }
 
-    if (!valid) {
+    const cookieCode = parseCookies(req.headers.cookie ?? "")[inviteCookieName(eventId)];
+    let hasAccess = inviteCodeMatches(event, cookieCode);
+
+    if (!hasAccess) {
+      // Hosts and admins own the code, and signed-in guests already RSVP'd —
+      // neither should be asked for it, on any device.
+      const session = await getServerSession(req, res, authOptions);
+      const userId = (session as any)?.userId as string | undefined;
+      hasAccess =
+        canEditEvent(event, session) ||
+        (!!userId && !!(await getExistingRSVP(site.tenantId, eventId, userId)));
+    }
+
+    if (!hasAccess) {
       // Lock screen: return only the title; the page renders <EventLocked/>.
       return {
         props: {

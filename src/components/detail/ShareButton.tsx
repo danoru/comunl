@@ -14,9 +14,12 @@ interface ShareButtonProps {
   title: string;
   text?: string;
   url?: string; // defaults to window.location.href
+  // Set on private events: the shared link carries the code so whoever opens
+  // it gets straight in (and can reshare it in turn).
+  inviteCode?: string | null;
 }
 
-export default function ShareButton({ title, text, url }: ShareButtonProps) {
+export default function ShareButton({ title, text, url, inviteCode }: ShareButtonProps) {
   const [copied, setCopied] = useState(false);
   const [snackbar, setSnackbar] = useState(false);
 
@@ -24,7 +27,7 @@ export default function ShareButton({ title, text, url }: ShareButtonProps) {
     const baseUrl = url ?? window.location.href;
 
     const shareUrl = new URL(baseUrl);
-    shareUrl.searchParams.set("invite", "true");
+    shareUrl.searchParams.set("invite", inviteCode || "true");
 
     const finalUrl = shareUrl.toString();
 

@@ -88,7 +88,7 @@ export default function EventLocked({ eventId, eventTitle }: EventLockedProps) {
           maxWidth: 340,
         }}
       >
-        This is a private event. Enter the invite code to see the details.
+        This is a private event. Open the invite link you were sent, or enter the invite code.
       </Typography>
 
       <Box

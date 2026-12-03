@@ -31,6 +31,7 @@ import React from "react";
 import CoHostPicker, { type HostUser } from "../../../src/components/events/CoHostPicker";
 import { adminGuard, getSession } from "../../../src/lib/auth";
 import { getEvent, getGuests, getItems } from "../../../src/lib/db";
+import { inviteUrl } from "../../../src/lib/invite";
 import { getSiteConfig } from "../../../src/models";
 import type { SerializedEvent, SerializedGuest, SerializedItem } from "../../../src/models";
 import { tokens } from "../../../src/styles/theme";
@@ -70,13 +71,38 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [deleteConfirm, setDeleteConfirm] = React.useState("");
   const [deleting, setDeleting] = React.useState(false);
+  const [inviteCode, setInviteCode] = React.useState(event.inviteCode);
+  const [resetOpen, setResetOpen] = React.useState(false);
+  const [resetting, setResetting] = React.useState(false);
+  const [resetError, setResetError] = React.useState("");
   const [eventUrl, setEventUrl] = React.useState("");
   React.useEffect(() => {
-    setEventUrl(`${window.location.origin}/events/${event.id}`);
-  }, [event.id]);
+    setEventUrl(
+      inviteUrl(window.location.origin, { id: event.id, isPrivate: event.isPrivate, inviteCode })
+    );
+  }, [event.id, event.isPrivate, inviteCode]);
 
   const hostRecs = items.filter((i) => i.itemType === "host-rec");
   const flyerValid = /^https?:\/\/(i\.)?imgur\.com\/.+/i.test(flyer);
+
+  async function handleResetInvite() {
+    setResetting(true);
+    setResetError("");
+    try {
+      const res = await fetch(`/api/${event.id}/invite-code`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setResetError(data.message ?? "Reset failed");
+        return;
+      }
+      setInviteCode(data.inviteCode);
+      setResetOpen(false);
+    } catch {
+      setResetError("Something went wrong. Please try again.");
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function handleSave() {
     setSaving(true);
@@ -253,15 +279,35 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             gap: 2,
           }}
         >
-          <CopyableField label="Event link" value={eventUrl} />
+          <CopyableField
+            helperText={
+              event.isPrivate && inviteCode
+                ? "Anyone with this link can see the event, and guests can reshare it."
+                : undefined
+            }
+            label={event.isPrivate && inviteCode ? "Invite link" : "Event link"}
+            value={eventUrl}
+          />
 
-          {event.isPrivate && event.inviteCode && (
-            <CopyableField
-              mono
-              helperText="Guests need this code to unlock the event."
-              label="Invite code"
-              value={event.inviteCode}
-            />
+          {event.isPrivate && inviteCode && (
+            <>
+              <CopyableField
+                mono
+                helperText="Guests can also type this code on the event page."
+                label="Invite code"
+                value={inviteCode}
+              />
+              <Box>
+                <Button
+                  color="error"
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setResetOpen(true)}
+                >
+                  Reset invite link
+                </Button>
+              </Box>
+            </>
           )}
         </Box>
 
@@ -604,6 +650,41 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             onClick={handleDelete}
           >
             {deleting ? "Deleting…" : "Delete Forever"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={resetOpen}
+        PaperProps={{ sx: { borderRadius: "20px", p: 1 } }}
+        onClose={() => setResetOpen(false)}
+      >
+        <DialogTitle sx={{ fontFamily: '"Bebas Neue", sans-serif', fontSize: "1.5rem" }}>
+          Reset invite link?
+        </DialogTitle>
+        <DialogContent>
+          <Typography>
+            The current link and code stop working right away. Guests who RSVP&apos;d while signed
+            in keep access; anyone else will need the new link.
+          </Typography>
+          {resetError && (
+            <Alert severity="error" sx={{ mt: 2 }}>
+              {resetError}
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button sx={{ borderRadius: 100 }} onClick={() => setResetOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            color="error"
+            disabled={resetting}
+            sx={{ borderRadius: 100 }}
+            variant="contained"
+            onClick={handleResetInvite}
+          >
+            {resetting ? "Resetting…" : "Reset Link"}
           </Button>
         </DialogActions>
       </Dialog>
