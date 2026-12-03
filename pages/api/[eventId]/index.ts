@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 
-import { requireEventEditor } from "../../../src/lib/auth";
+import { canEditEvent, requireEventEditor } from "../../../src/lib/auth";
 import { getEvent, updateEvent, deleteEvent } from "../../../src/lib/db";
 import { getSiteConfig, UpdateEventSchema } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
@@ -17,14 +17,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // The invite code is only for hosts/admins to share — never expose it to
     // anyone who merely knows the 6-char event id.
     const session = await getServerSession(req, res, authOptions);
-    const userId = (session as any)?.userId as string | undefined;
-    const isAdmin = (session as any)?.isAdmin ?? false;
-    const isEditor =
-      isAdmin ||
-      (!!userId &&
-        (event.createdBy === userId ||
-          event.hosts.includes(userId) ||
-          (event.hostUserIds ?? []).includes(userId)));
+    const isEditor = canEditEvent(event, session);
 
     return res.status(200).json(isEditor ? event : { ...event, inviteCode: null });
   }

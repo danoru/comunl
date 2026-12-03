@@ -77,18 +77,30 @@ export async function requireApiSession(
   return { userId, isAdmin: (session as any).isAdmin ?? false };
 }
 
+type EditableEvent = { createdBy?: string; hosts?: string[]; hostUserIds?: string[] };
+
+// Admins, the creator and any host can edit an event — and so can always see it,
+// even when it's private and they haven't entered the invite code.
+export function canEditEvent(event: EditableEvent, session: unknown): boolean {
+  const userId = (session as any)?.userId as string | undefined;
+  if ((session as any)?.isAdmin) return true;
+  if (!userId) return false;
+  return (
+    event.createdBy === userId ||
+    (event.hosts ?? []).includes(userId) ||
+    (event.hostUserIds ?? []).includes(userId)
+  );
+}
+
 export async function requireEventEditor(
   req: NextApiRequest,
   res: NextApiResponse,
-  event: { createdBy?: string; hosts?: string[] }
+  event: EditableEvent
 ): Promise<ApiAuthInfo | null> {
   const auth = await requireApiSession(req, res);
   if (!auth) return null;
 
-  const isCreator = !!event.createdBy && event.createdBy === auth.userId;
-  const isHost = (event.hosts ?? []).includes(auth.userId);
-
-  if (!auth.isAdmin && !isCreator && !isHost) {
+  if (!canEditEvent(event, auth)) {
     res.status(403).json({ message: "Not authorized to edit this event" });
     return null;
   }

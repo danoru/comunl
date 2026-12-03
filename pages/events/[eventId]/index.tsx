@@ -8,6 +8,7 @@ import dayjs from "dayjs";
 import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import Link from "next/link";
+import { getServerSession } from "next-auth/next";
 import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
@@ -21,6 +22,7 @@ import PhotoAlbum from "../../../src/components/detail/PhotoAlbum";
 import ShareButton from "../../../src/components/detail/ShareButton";
 import EnvelopeOverlay from "../../../src/components/events/EnvelopeOverlay";
 import OpenGraph from "../../../src/components/OpenGraph";
+import { canEditEvent } from "../../../src/lib/auth";
 import {
   getDietaryAlerts,
   getEvent,
@@ -44,6 +46,7 @@ import type {
   ItemType,
 } from "../../../src/models";
 import { tokens } from "../../../src/styles/theme";
+import { authOptions } from "../../api/auth/[...nextauth]";
 
 const FOOD_CATEGORIES: ItemType[] = ["main", "side", "snack", "dessert", "drink", "supply"];
 const CATEGORY_LABELS: Record<ItemType, string> = {
@@ -128,12 +131,7 @@ function EventDetail(props: UnlockedEventProps) {
   const { data: session } = useSession();
   const isAdmin = (session as any)?.isAdmin ?? false;
   const sessionUserId = ((session as any)?.userId as string | undefined) ?? null;
-  const canEditEvent =
-    isAdmin ||
-    (!!sessionUserId &&
-      (event.createdBy === sessionUserId ||
-        (event.hosts ?? []).includes(sessionUserId) ||
-        (event.hostUserIds ?? []).includes(sessionUserId)));
+  const isEditor = canEditEvent(event, session);
 
   const isPolling = event.dateStatus === "polling" && !!datePoll && datePoll.status === "open";
   const eventDate = dayjs(event.date);
@@ -354,7 +352,7 @@ function EventDetail(props: UnlockedEventProps) {
         {isPolling && datePoll && (
           <DatePollSection
             allowAnonymous={allowAnonymous}
-            canLock={canEditEvent}
+            canLock={isEditor}
             eventId={event.id}
             initialVotes={datePollVotes}
             isSignedIn={!!session}
@@ -550,7 +548,7 @@ function InfoCell({
   );
 }
 
-export const getServerSideProps: GetServerSideProps = async ({ params, req, query }) => {
+export const getServerSideProps: GetServerSideProps = async ({ params, req, res, query }) => {
   const eventId = params?.eventId as string;
   const site = getSiteConfig();
 
@@ -558,7 +556,12 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, quer
   if (!event) return { notFound: true };
 
   // ── Private event access check ────────────────────────────────────────────
-  if (event.isPrivate && event.inviteCode) {
+  // Hosts and admins skip the lock: they own the code, they shouldn't need it.
+  if (
+    event.isPrivate &&
+    event.inviteCode &&
+    !canEditEvent(event, await getServerSession(req, res, authOptions))
+  ) {
     const cookies = parseCookies(req.headers.cookie ?? "");
     const cookieName = `invite_${eventId}`;
     const submitted = cookies[cookieName]?.toUpperCase();
