@@ -22,7 +22,6 @@ import PhotoAlbum from "../../../src/components/detail/PhotoAlbum";
 import ShareButton from "../../../src/components/detail/ShareButton";
 import EnvelopeOverlay from "../../../src/components/events/EnvelopeOverlay";
 import OpenGraph from "../../../src/components/OpenGraph";
-import { canEditEvent } from "../../../src/lib/auth";
 import {
   getDietaryAlerts,
   getEvent,
@@ -35,6 +34,7 @@ import {
   getDatePoll,
   getDatePollVotes,
 } from "../../../src/lib/db";
+import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
 import type {
   SerializedEvent,

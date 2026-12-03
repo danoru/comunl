@@ -9,6 +9,8 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../../pages/api/auth/[...nextauth]";
 import { getSiteConfig, isMainSite } from "../models";
 
+import { canEditEvent, type EditableEvent } from "./permissions";
+
 export async function getSession(context: GetServerSidePropsContext) {
   return getServerSession(context.req, context.res, authOptions);
 }
@@ -75,21 +77,6 @@ export async function requireApiSession(
     return null;
   }
   return { userId, isAdmin: (session as any).isAdmin ?? false };
-}
-
-type EditableEvent = { createdBy?: string; hosts?: string[]; hostUserIds?: string[] };
-
-// Admins, the creator and any host can edit an event — and so can always see it,
-// even when it's private and they haven't entered the invite code.
-export function canEditEvent(event: EditableEvent, session: unknown): boolean {
-  const userId = (session as any)?.userId as string | undefined;
-  if ((session as any)?.isAdmin) return true;
-  if (!userId) return false;
-  return (
-    event.createdBy === userId ||
-    (event.hosts ?? []).includes(userId) ||
-    (event.hostUserIds ?? []).includes(userId)
-  );
 }
 
 export async function requireEventEditor(

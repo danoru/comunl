@@ -1,8 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 
-import { canEditEvent, requireEventEditor } from "../../../src/lib/auth";
+import { requireEventEditor } from "../../../src/lib/auth";
 import { getEvent, updateEvent, deleteEvent } from "../../../src/lib/db";
+import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig, UpdateEventSchema } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
