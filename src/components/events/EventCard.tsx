@@ -18,7 +18,8 @@ interface EventCardProps {
 export function EventCard({ event }: EventCardProps) {
   const isPolling = event.dateStatus === "polling";
   const isPast = !isPolling && dayjs(event.date).isBefore(dayjs());
-  const daysUntil = dayjs(event.date).diff(dayjs(), "day");
+  // Calendar days, not 24h blocks: tomorrow evening is "1d away", not "Today!".
+  const daysUntil = dayjs(event.date).startOf("day").diff(dayjs().startOf("day"), "day");
   const countdownLabel = isPast
     ? `${Math.abs(daysUntil)}d ago`
     : daysUntil === 0
