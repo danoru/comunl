@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { partialUpdate } from "./partialUpdate";
+
 export const UserSchema = z.object({
   userId: z.string(),
   tenantId: z.string(),
@@ -35,13 +37,15 @@ export const UserSchema = z.object({
   updatedAt: z.coerce.date().default(() => new Date()),
 });
 
-export const UpdateUserSchema = UserSchema.pick({
-  name: true,
-  phone: true,
-  city: true,
-  state: true,
-  dietaryPreferences: true,
-}).partial();
+export const UpdateUserSchema = partialUpdate(
+  UserSchema.pick({
+    name: true,
+    phone: true,
+    city: true,
+    state: true,
+    dietaryPreferences: true,
+  })
+);
 
 export type User = z.infer<typeof UserSchema>;
 export type UpdateUser = z.infer<typeof UpdateUserSchema>;

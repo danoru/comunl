@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { partialUpdate } from "./partialUpdate";
+
 export const DateStatusSchema = z.enum(["confirmed", "polling"]);
 
 export const EventSchema = z.object({
@@ -35,7 +37,7 @@ export const CreateEventSchema = EventSchema.omit({
   date: z.coerce.date(),
 });
 
-export const UpdateEventSchema = CreateEventSchema.partial();
+export const UpdateEventSchema = partialUpdate(CreateEventSchema);
 
 export type DateStatus = z.infer<typeof DateStatusSchema>;
 export type Event = z.infer<typeof EventSchema>;
