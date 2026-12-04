@@ -8,6 +8,7 @@ import dayjs from "dayjs";
 import Link from "next/link";
 import React from "react";
 
+import { daysUntil, siteTime } from "../../lib/dates";
 import type { SerializedEvent } from "../../models";
 import { tokens } from "../../styles/theme";
 
@@ -18,13 +19,12 @@ interface EventCardProps {
 export function EventCard({ event }: EventCardProps) {
   const isPolling = event.dateStatus === "polling";
   const isPast = !isPolling && dayjs(event.date).isBefore(dayjs());
-  // Calendar days, not 24h blocks: tomorrow evening is "1d away", not "Today!".
-  const daysUntil = dayjs(event.date).startOf("day").diff(dayjs().startOf("day"), "day");
+  const daysAway = daysUntil(event.date);
   const countdownLabel = isPast
-    ? `${Math.abs(daysUntil)}d ago`
-    : daysUntil === 0
+    ? `${Math.abs(daysAway)}d ago`
+    : daysAway === 0
       ? "Today!"
-      : `${daysUntil}d away`;
+      : `${daysAway}d away`;
 
   const thumbnail = event.image || event.flyer || null;
 
@@ -127,7 +127,7 @@ export function EventCard({ event }: EventCardProps) {
             </Typography>
 
             <Typography sx={{ display: "block", mb: 1.25 }} variant="caption">
-              {isPolling ? "Date TBD" : dayjs(event.date).format("ddd, MMM D · h:mm A")} ·{" "}
+              {isPolling ? "Date TBD" : siteTime(event.date).format("ddd, MMM D · h:mm A")} ·{" "}
               {event.location.replace("--", " / ")}
             </Typography>
 

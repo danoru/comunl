@@ -1,7 +1,6 @@
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Typography from "@mui/material/Typography";
-import dayjs from "dayjs";
 import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import Link from "next/link";
@@ -11,6 +10,7 @@ import { Card, StatTile, FunnelBars, SimpleTable } from "../../src/components/ad
 import TrafficChart from "../../src/components/admin/TrafficChart";
 import VisitorMap from "../../src/components/admin/VisitorMap";
 import { adminGuard } from "../../src/lib/auth";
+import { siteTime } from "../../src/lib/dates";
 import { getAdminDashboard, getKnownTenants } from "../../src/lib/db";
 import { getSiteConfig, MAIN_TENANT_ID } from "../../src/models";
 import type { AdminDashboard } from "../../src/models";
@@ -281,7 +281,7 @@ export default function AdminDashboardPage({ data, siteName, tenantId, tenants }
                 ),
                 email: u.email,
                 where: [u.city, u.state].filter(Boolean).join(", ") || "—",
-                joined: u.createdAt ? dayjs(u.createdAt).format("MMM D, YYYY") : "—",
+                joined: u.createdAt ? siteTime(u.createdAt).format("MMM D, YYYY") : "—",
               }))}
             />
           </Card>
@@ -302,7 +302,8 @@ export default function AdminDashboardPage({ data, siteName, tenantId, tenants }
                   </Link>
                 ),
                 host: e.hostName ?? "—",
-                when: e.dateStatus === "polling" ? "Date TBD" : dayjs(e.date).format("MMM D, YYYY"),
+                when:
+                  e.dateStatus === "polling" ? "Date TBD" : siteTime(e.date).format("MMM D, YYYY"),
                 going: e.headcount,
               }))}
             />

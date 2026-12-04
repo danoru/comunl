@@ -11,7 +11,7 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { DateTimePicker } from "@mui/x-date-pickers/DateTimePicker";
-import dayjs, { Dayjs } from "dayjs";
+import type { Dayjs } from "dayjs";
 import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import { useRouter } from "next/router";
@@ -20,6 +20,7 @@ import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
 import CoHostPicker, { type HostUser } from "../../src/components/events/CoHostPicker";
+import { SITE_TIMEZONE, siteTime } from "../../src/lib/dates";
 import { getSiteConfig } from "../../src/models";
 import { tokens } from "../../src/styles/theme";
 import { authOptions } from "../api/auth/[...nextauth]";
@@ -46,11 +47,11 @@ const EMPTY_FORM: FormState = {
   title: "",
   description: "",
   location: "",
-  date: dayjs().add(7, "day").hour(17).minute(0).second(0),
+  date: siteTime().add(7, "day").hour(17).minute(0).second(0),
   pollDates: false,
   proposedDates: [
-    dayjs().add(7, "day").hour(17).minute(0).second(0),
-    dayjs().add(8, "day").hour(17).minute(0).second(0),
+    siteTime().add(7, "day").hour(17).minute(0).second(0),
+    siteTime().add(8, "day").hour(17).minute(0).second(0),
   ],
   flyer: "",
   image: "",
@@ -308,6 +309,7 @@ export default function NewEventPage() {
                   helperText: errors.date,
                 },
               }}
+              timezone={SITE_TIMEZONE}
               value={form.date}
               onChange={(val) => set("date", val)}
             />
@@ -320,6 +322,7 @@ export default function NewEventPage() {
                   <DateTimePicker
                     label={`Proposed time ${i + 1}`}
                     slotProps={{ textField: { fullWidth: true } }}
+                    timezone={SITE_TIMEZONE}
                     value={d}
                     onChange={(val) => setProposedDate(i, val)}
                   />
@@ -345,7 +348,10 @@ export default function NewEventPage() {
                   onClick={() =>
                     set("proposedDates", [
                       ...form.proposedDates,
-                      (form.proposedDates[form.proposedDates.length - 1] ?? dayjs()).add(1, "day"),
+                      (form.proposedDates[form.proposedDates.length - 1] ?? siteTime()).add(
+                        1,
+                        "day"
+                      ),
                     ])
                   }
                 >

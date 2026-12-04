@@ -10,6 +10,7 @@ import React from "react";
 import { EventList } from "../src/components/events/EventCard";
 import RallyStrip from "../src/components/intents/RallyStrip";
 import { getSession } from "../src/lib/auth";
+import { daysUntil, siteTime } from "../src/lib/dates";
 import { getFeaturedEvents, getVisibleEvents } from "../src/lib/db";
 import { getSiteConfig, isMainSite } from "../src/models";
 import type { SerializedEvent } from "../src/models";
@@ -90,14 +91,8 @@ function InstanceHero({
   featured: SerializedEvent | null;
   siteName: string;
 }) {
-  const now = new Date();
-  const eventDate = featured ? new Date(featured.date) : null;
-  const isPast = eventDate ? eventDate < now : false;
-  // Calendar days between local midnights; round() absorbs DST shifts.
-  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const daysUntil = eventDate
-    ? Math.round((midnight(eventDate) - midnight(now)) / (1000 * 60 * 60 * 24))
-    : 0;
+  const isPast = featured ? new Date(featured.date) < new Date() : false;
+  const daysAway = featured ? daysUntil(featured.date) : 0;
 
   return (
     <Box
@@ -159,7 +154,7 @@ function InstanceHero({
               }}
             >
               <Chip
-                label={`📅 ${new Date(featured.date).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`}
+                label={`📅 ${siteTime(featured.date).format("MMMM D, YYYY")}`}
                 sx={{
                   background: "rgba(255,255,255,0.1)",
                   color: "rgba(255,255,255,0.85)",
@@ -174,7 +169,7 @@ function InstanceHero({
               />
               {!isPast && (
                 <Chip
-                  label={`⏰ ${daysUntil === 0 ? "Today!" : `${daysUntil} ${daysUntil === 1 ? "day" : "days"} away`}`}
+                  label={`⏰ ${daysAway === 0 ? "Today!" : `${daysAway} ${daysAway === 1 ? "day" : "days"} away`}`}
                   sx={{
                     background: "rgba(244,99,30,0.25)",
                     color: tokens.orangeLight,

@@ -10,7 +10,6 @@ import Divider from "@mui/material/Divider";
 import Skeleton from "@mui/material/Skeleton";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import dayjs from "dayjs";
 import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import Link from "next/link";
@@ -20,6 +19,7 @@ import React, { useState, useEffect } from "react";
 import type { SerializedUser, SerializedGuest } from "../../src/models";
 import { tokens } from "../../src/styles/theme";
 
+import { siteTime } from "@/lib/dates";
 import { DIETARY_OPTIONS } from "@/lib/dietary";
 
 // ─── Profile fields config ────────────────────────────────────────────────────
@@ -450,7 +450,7 @@ export default function ProfilePage() {
                     {(rsvp as any).eventTitle ?? rsvp.eventId}
                   </Typography>
                   <Typography sx={{ color: tokens.muted }} variant="caption">
-                    RSVP'd {dayjs(rsvp.createdAt).format("MMM D, YYYY")}
+                    RSVP'd {siteTime(rsvp.createdAt).format("MMM D, YYYY")}
                     {rsvp.totalCount > 1 && ` · +${rsvp.totalCount - 1} guests`}
                   </Typography>
                 </Box>

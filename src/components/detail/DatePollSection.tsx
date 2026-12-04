@@ -3,11 +3,11 @@ import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import dayjs from "dayjs";
 import { useRouter } from "next/router";
 import { signIn } from "next-auth/react";
 import React from "react";
 
+import { siteTime } from "../../lib/dates";
 import type { SerializedDatePoll, SerializedDatePollVote, VoteResponse } from "../../models";
 import { tokens } from "../../styles/theme";
 
@@ -169,7 +169,7 @@ export default function DatePollSection({
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
         {tallies.map(({ option, yes, ifneedbe }) => {
           const isLeading = option.optionId === leadingId && voterCount > 0;
-          const start = dayjs(option.start);
+          const start = siteTime(option.start);
           const mine = myResponses[option.optionId];
           return (
             <Box
@@ -343,7 +343,7 @@ export default function DatePollSection({
             variant="contained"
             onClick={() => lockOption(leading.option.optionId)}
           >
-            {locking ? "Locking…" : `Lock ${dayjs(leading.option.start).format("MMM D")}`}
+            {locking ? "Locking…" : `Lock ${siteTime(leading.option.start).format("MMM D")}`}
           </Button>
         </Box>
       )}

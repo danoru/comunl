@@ -1,7 +1,6 @@
-import dayjs from "dayjs";
-
 import type { Notification, SerializedEvent, SerializedIntent } from "../models";
 
+import { siteTime } from "./dates";
 import { addNotifications } from "./db";
 import { sendPushToUsers } from "./push";
 
@@ -113,7 +112,7 @@ export async function notifyDateLocked(
   actor: Actor
 ): Promise<void> {
   const recipients = [...new Set(voterUserIds)].filter((id) => id !== actor.userId);
-  const dateLabel = dayjs(lockedDate).format("ddd, MMM D · h:mm A");
+  const dateLabel = siteTime(lockedDate).format("ddd, MMM D · h:mm A");
   await fanOut(
     tenantId,
     recipients.map((userId) => ({

@@ -22,6 +22,7 @@ import PhotoAlbum from "../../../src/components/detail/PhotoAlbum";
 import ShareButton from "../../../src/components/detail/ShareButton";
 import EnvelopeOverlay from "../../../src/components/events/EnvelopeOverlay";
 import OpenGraph from "../../../src/components/OpenGraph";
+import { daysUntil, siteTime } from "../../../src/lib/dates";
 import {
   getDietaryAlerts,
   getEvent,
@@ -135,11 +136,9 @@ function EventDetail(props: UnlockedEventProps) {
   const isEditor = canEditEvent(event, session);
 
   const isPolling = event.dateStatus === "polling" && !!datePoll && datePoll.status === "open";
-  const eventDate = dayjs(event.date);
-  const now = dayjs();
-  const isPast = !isPolling && eventDate.isBefore(now);
-  // Calendar days, not 24h blocks: tomorrow evening is "1 day away", not "Today!".
-  const daysUntil = eventDate.startOf("day").diff(now.startOf("day"), "day");
+  const eventDate = siteTime(event.date);
+  const isPast = !isPolling && eventDate.isBefore(dayjs());
+  const daysAway = daysUntil(event.date);
   const humanDate = eventDate.format("dddd, MMMM D, YYYY");
   const timeRange = eventDate.format("h:mm A");
   const shortDate = eventDate.format("MMM D · h:mm A");
@@ -312,14 +311,14 @@ function EventDetail(props: UnlockedEventProps) {
               accent
               icon="⏰"
               label="Countdown"
-              value={daysUntil <= 0 ? "Today!" : `${pluralDays(daysUntil)} away`}
+              value={daysAway <= 0 ? "Today!" : `${pluralDays(daysAway)} away`}
             />
           )}
           {isPast && (
             <InfoCell
               icon="✅"
               label="Status"
-              value={daysUntil === 0 ? "Earlier today" : `${pluralDays(Math.abs(daysUntil))} ago`}
+              value={daysAway === 0 ? "Earlier today" : `${pluralDays(Math.abs(daysAway))} ago`}
             />
           )}
           <Box sx={{ ml: "auto", alignSelf: "center" }}>

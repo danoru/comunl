@@ -21,7 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import { DateTimePicker } from "@mui/x-date-pickers/DateTimePicker";
-import dayjs, { Dayjs } from "dayjs";
+import type { Dayjs } from "dayjs";
 import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import { useRouter } from "next/router";
@@ -30,6 +30,7 @@ import React from "react";
 
 import CoHostPicker, { type HostUser } from "../../../src/components/events/CoHostPicker";
 import { adminGuard, getSession } from "../../../src/lib/auth";
+import { SITE_TIMEZONE, siteTime } from "../../../src/lib/dates";
 import { getEvent, getGuests, getItems } from "../../../src/lib/db";
 import { inviteUrl } from "../../../src/lib/invite";
 import { getSiteConfig } from "../../../src/models";
@@ -48,7 +49,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [title, setTitle] = React.useState(event.title);
   const [description, setDescription] = React.useState(event.description ?? "");
   const [location, setLocation] = React.useState(event.location);
-  const [date, setDate] = React.useState<Dayjs | null>(dayjs(event.date));
+  const [date, setDate] = React.useState<Dayjs | null>(siteTime(event.date));
   const [flyer, setFlyer] = React.useState(event.flyer ?? "");
   const [image, setImage] = React.useState(event.image ?? "");
   const [isFeatured, setIsFeatured] = React.useState(event.isFeatured);
@@ -337,6 +338,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           <DateTimePicker
             label="Date & time"
             slotProps={{ textField: { fullWidth: true } }}
+            timezone={SITE_TIMEZONE}
             value={date}
             onChange={setDate}
           />

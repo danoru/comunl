@@ -4,6 +4,7 @@ import path from "path";
 import { ImageResponse } from "@vercel/og";
 import type { NextApiRequest, NextApiResponse } from "next";
 
+import { siteTime } from "@/lib/dates";
 import { getEvent } from "@/lib/db";
 import { getSiteConfig } from "@/models";
 
@@ -34,15 +35,15 @@ const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
 function formatDate(iso: string): string {
-  const d = new Date(iso);
-  const hour = d.getHours();
+  const d = siteTime(iso);
+  const hour = d.hour();
   const ampm = hour >= 12 ? "PM" : "AM";
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `${DAYS[d.getDay()]} · ${MONTHS[d.getMonth()]} ${d.getDate()} · ${h12} ${ampm}`;
+  return `${DAYS[d.day()]} · ${MONTHS[d.month()]} ${d.date()} · ${h12} ${ampm}`;
 }
 
 function isEvening(iso: string): boolean {
-  return new Date(iso).getHours() >= 17;
+  return siteTime(iso).hour() >= 17;
 }
 
 function pickTitleSize(title: string): number {
