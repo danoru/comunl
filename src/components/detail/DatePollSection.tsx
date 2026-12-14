@@ -62,6 +62,20 @@ export default function DatePollSection({
   const [displayName, setDisplayName] = React.useState(myVote?.displayName ?? sessionName ?? "");
   const [dirty, setDirty] = React.useState(false);
 
+  // For signed-in users the session (and so their saved vote) arrives after the
+  // first render. Fill in their existing votes once, without clobbering any
+  // edits they already made.
+  const syncedVote = React.useRef(!!myVote);
+  React.useEffect(() => {
+    if (syncedVote.current || !myVote) return;
+    syncedVote.current = true;
+    setMyResponses((prev) => ({ ...myVote.responses, ...prev }));
+    setDisplayName((prev) => prev || myVote.displayName);
+  }, [myVote]);
+  React.useEffect(() => {
+    if (sessionName) setDisplayName((prev) => prev || sessionName);
+  }, [sessionName]);
+
   const voterCount = votes.length;
 
   const tallies = poll.options.map((option) => {
@@ -69,10 +83,13 @@ export default function DatePollSection({
     const ifneedbe = votes.filter((v) => v.responses[option.optionId] === "ifneedbe").length;
     return { option, yes, ifneedbe };
   });
-  const leadingId =
+  // Only an option someone can actually make counts as leading; "no" votes alone don't.
+  const topTally =
     voterCount > 0
-      ? [...tallies].sort((a, b) => b.yes - a.yes || b.ifneedbe - a.ifneedbe)[0]?.option.optionId
-      : null;
+      ? [...tallies].sort((a, b) => b.yes - a.yes || b.ifneedbe - a.ifneedbe)[0]
+      : undefined;
+  const leadingId =
+    topTally && topTally.yes + topTally.ifneedbe > 0 ? topTally.option.optionId : null;
 
   function toggle(optionId: string, response: VoteResponse) {
     setMyResponses((prev) => {
@@ -114,6 +131,7 @@ export default function DatePollSection({
       setVotes((prev) => [...prev.filter((v) => v.participantKey !== data.participantKey), data]);
       setDirty(false);
       setSaved(true);
+      toast.success("Votes saved");
     } catch {
       toast.error("Couldn't save your votes. Try again.");
     } finally {
@@ -169,7 +187,7 @@ export default function DatePollSection({
 
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
         {tallies.map(({ option, yes, ifneedbe }) => {
-          const isLeading = option.optionId === leadingId && voterCount > 0;
+          const isLeading = option.optionId === leadingId;
           const start = siteTime(option.start);
           const mine = myResponses[option.optionId];
           return (

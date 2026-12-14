@@ -34,7 +34,13 @@ export default function MyApp({ Component, pageProps }: AppPropsWithSession) {
   // Analytics beacon: one call per page view, including client-side route changes.
   const router = useRouter();
   React.useEffect(() => {
-    function track(path: string) {
+    // document.referrer never changes on client-side navigation, so only the
+    // first beacon (the real landing) carries it.
+    let sentReferrer = false;
+    function track(url: string) {
+      const path = url.split("?")[0];
+      const referrer = sentReferrer ? undefined : document.referrer || undefined;
+      sentReferrer = true;
       if (path.startsWith("/admin")) return;
       const standalone =
         window.matchMedia?.("(display-mode: standalone)").matches ||
@@ -42,7 +48,7 @@ export default function MyApp({ Component, pageProps }: AppPropsWithSession) {
       fetch("/api/track", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path, referrer: document.referrer || undefined, standalone }),
+        body: JSON.stringify({ path, referrer, standalone }),
         keepalive: true,
       }).catch(() => undefined);
     }

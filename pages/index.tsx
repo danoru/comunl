@@ -24,6 +24,15 @@ interface HomePageProps {
   siteName: string;
 }
 
+// The list arrives sorted by date descending, so [0] is the furthest-out event.
+// The hero wants the nearest upcoming one, or the most recent past one if the
+// host has nothing coming up.
+function pickHeroEvent(events: SerializedEvent[]): SerializedEvent | null {
+  const now = Date.now();
+  const byDate = [...events].sort((a, b) => +new Date(a.date) - +new Date(b.date));
+  return byDate.find((e) => +new Date(e.date) >= now) ?? byDate[byDate.length - 1] ?? null;
+}
+
 export default function HomePage({
   featuredEvents,
   allEvents,
@@ -31,7 +40,7 @@ export default function HomePage({
   showRally,
   siteName,
 }: HomePageProps) {
-  const featured = featuredEvents[0] ?? null;
+  const featured = pickHeroEvent(featuredEvents);
 
   return (
     <>
@@ -91,7 +100,8 @@ function InstanceHero({
   featured: SerializedEvent | null;
   siteName: string;
 }) {
-  const isPast = featured ? new Date(featured.date) < new Date() : false;
+  const isPolling = featured?.dateStatus === "polling";
+  const isPast = featured && !isPolling ? new Date(featured.date) < new Date() : false;
   const daysAway = featured ? daysUntil(featured.date) : 0;
 
   return (
@@ -154,7 +164,7 @@ function InstanceHero({
               }}
             >
               <Chip
-                label={`📅 ${siteTime(featured.date).format("MMMM D, YYYY")}`}
+                label={`📅 ${isPolling ? "Date TBD" : siteTime(featured.date).format("MMMM D, YYYY")}`}
                 sx={{
                   background: "rgba(255,255,255,0.1)",
                   color: "rgba(255,255,255,0.85)",
@@ -167,7 +177,7 @@ function InstanceHero({
                   color: "rgba(255,255,255,0.85)",
                 }}
               />
-              {!isPast && (
+              {!isPast && !isPolling && (
                 <Chip
                   label={`⏰ ${daysAway === 0 ? "Today!" : `${daysAway} ${daysAway === 1 ? "day" : "days"} away`}`}
                   sx={{
@@ -187,7 +197,7 @@ function InstanceHero({
             >
               <Link href={`/events/${featured.id}`} style={{ textDecoration: "none" }}>
                 <Button size="large" variant="contained">
-                  RSVP Now →
+                  {isPast ? "View Event →" : isPolling ? "Vote on a Date →" : "RSVP Now →"}
                 </Button>
               </Link>
               <Link href="/events" style={{ textDecoration: "none" }}>

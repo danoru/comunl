@@ -30,6 +30,8 @@ export default function PhotoAlbum({ comments }: PhotoAlbumProps) {
         {photos.map((comment) => (
           <Box
             key={comment._id}
+            aria-label={`View photo by ${comment.displayName}`}
+            role="button"
             sx={{
               position: "relative",
               aspectRatio: "1 / 1",
@@ -40,8 +42,16 @@ export default function PhotoAlbum({ comments }: PhotoAlbumProps) {
               background: tokens.creamDark,
               "&:hover .overlay": { opacity: 1 },
               "&:hover img": { transform: "scale(1.06)" },
+              "&:focus-visible": { outline: `2px solid ${tokens.orange}`, outlineOffset: 2 },
             }}
+            tabIndex={0}
             onClick={() => setSelected(comment)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setSelected(comment);
+              }
+            }}
           >
             <Box
               alt={`Photo by ${comment.displayName}`}

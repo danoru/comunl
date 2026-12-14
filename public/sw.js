@@ -35,9 +35,13 @@ self.addEventListener("notificationclick", (event) => {
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       for (const client of windows) {
         if ("focus" in client) {
-          client.focus();
-          if ("navigate" in client) client.navigate(url);
-          return;
+          // navigate() rejects (or resolves null) for clients this worker doesn't
+          // control, so fall back to opening a fresh window.
+          return client
+            .focus()
+            .then((focused) => (focused && "navigate" in focused ? focused.navigate(url) : null))
+            .then((navigated) => navigated || self.clients.openWindow(url))
+            .catch(() => self.clients.openWindow(url));
         }
       }
       return self.clients.openWindow(url);

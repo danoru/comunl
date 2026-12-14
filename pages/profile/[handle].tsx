@@ -36,12 +36,13 @@ interface ProfilePageProps {
   rallies: SerializedIntent[];
 }
 
-export default function PublicProfilePage({
-  profile,
-  initialFollowState,
-  hosting,
-  rallies,
-}: ProfilePageProps) {
+// Keyed on the handle so client-side navigation between profiles resets the
+// follow state instead of carrying over the previous profile's.
+export default function PublicProfilePage(props: ProfilePageProps) {
+  return <PublicProfile key={props.profile.handle} {...props} />;
+}
+
+function PublicProfile({ profile, initialFollowState, hosting, rallies }: ProfilePageProps) {
   const [followState, setFollowState] = useState(initialFollowState);
   const [busy, setBusy] = useState(false);
   const toast = useToast();

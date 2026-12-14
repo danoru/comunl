@@ -78,14 +78,25 @@ export default function Navbar({ siteConfig }: { siteConfig: SiteConfig }) {
                 )}
                 <Avatar
                   alt={session.user?.name ?? "Me"}
+                  aria-haspopup="menu"
+                  aria-label="Account menu"
+                  role="button"
                   src={session.user?.image ?? undefined}
                   sx={{
                     width: 32,
                     height: 32,
                     cursor: "pointer",
                     border: `2px solid ${isAdmin ? tokens.orange : "rgba(255,255,255,0.3)"}`,
+                    "&:focus-visible": { outline: `2px solid ${tokens.yellow}`, outlineOffset: 2 },
                   }}
+                  tabIndex={0}
                   onClick={(e) => setAnchorEl(e.currentTarget)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setAnchorEl(e.currentTarget);
+                    }
+                  }}
                 />
                 <Menu
                   anchorEl={anchorEl}

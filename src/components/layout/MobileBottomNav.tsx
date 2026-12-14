@@ -26,6 +26,7 @@ export default function MobileBottomNav({ siteConfig }: { siteConfig: SiteConfig
 
   const getValue = () => {
     if (router.pathname === "/") return "home";
+    if (router.pathname === "/events/new") return "new";
     if (router.pathname.startsWith("/events")) return "events";
     if (router.pathname.startsWith("/intents")) return "rally";
     if (router.pathname === "/profile") return "profile";

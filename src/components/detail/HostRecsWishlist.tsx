@@ -60,6 +60,7 @@ export default function HostRecsWishlist({ eventId, items, onChange }: HostRecsW
       }
       const updated: SerializedItem = await res.json();
       onChange(items.map((i) => (i._id === itemId ? updated : i)));
+      toast.success(action === "claim" ? "You're bringing that" : "Released");
     } catch {
       toast.error(
         action === "claim"

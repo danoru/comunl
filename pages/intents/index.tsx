@@ -11,6 +11,7 @@ import { getServerSession } from "next-auth/next";
 import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
+import ConfirmDialog from "../../src/components/ConfirmDialog";
 import { apiErrorMessage, useToast } from "../../src/components/Toast";
 import { getIntents, getMutualIds } from "../../src/lib/db";
 import { getSiteConfig, isMainSite } from "../../src/models";
@@ -92,7 +93,7 @@ function Composer({ onCreated }: { onCreated: (intent: SerializedIntent) => void
   const [posting, setPosting] = useState(false);
 
   async function post() {
-    if (!activity.trim()) return;
+    if (!activity.trim() || posting) return;
     setPosting(true);
     try {
       const res = await fetch("/api/intents", {
@@ -226,6 +227,7 @@ function RallyCard({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const isAuthor = !!sessionUserId && intent.userId === sessionUserId;
   const isIn = !!sessionUserId && intent.interested.some((i) => i.userId === sessionUserId);
   const isConverted = intent.status === "converted";
@@ -283,6 +285,7 @@ function RallyCard({
       toast.error("Couldn't remove this rally. Try again.");
     } finally {
       setBusy(false);
+      setConfirmingRemove(false);
     }
   }
 
@@ -471,7 +474,7 @@ function RallyCard({
                     disabled={busy}
                     size="small"
                     sx={{ color: tokens.muted }}
-                    onClick={removeRally}
+                    onClick={() => setConfirmingRemove(true)}
                   >
                     Remove
                   </Button>
@@ -494,6 +497,17 @@ function RallyCard({
           </Box>
         </Box>
       )}
+
+      <ConfirmDialog
+        destructive
+        body={`This takes "${intent.activity}" off Rally for everyone.`}
+        busy={busy}
+        confirmLabel="Remove"
+        open={confirmingRemove}
+        title={`Remove ${intent.authorName}'s rally?`}
+        onCancel={() => setConfirmingRemove(false)}
+        onConfirm={removeRally}
+      />
     </Box>
   );
 }
