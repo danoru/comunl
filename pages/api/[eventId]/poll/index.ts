@@ -11,6 +11,7 @@ import {
   updateDatePoll,
   getDatePollVotes,
 } from "../../../../src/lib/db";
+import { requireEventAccess } from "../../../../src/lib/eventAccess";
 import { generateEventId } from "../../../../src/lib/nanoid";
 import { notifyDateLocked } from "../../../../src/lib/notify";
 import { getSiteConfig, CreateDatePollSchema, DatePollOptionSchema } from "../../../../src/models";
@@ -38,6 +39,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { tenantId } = getSiteConfig();
 
   if (req.method === "GET") {
+    if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
     const poll = await getDatePoll(tenantId, eventId);
     if (!poll) return res.status(404).json({ message: "No date poll for this event" });
     const votes = await getDatePollVotes(tenantId, eventId);

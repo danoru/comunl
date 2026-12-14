@@ -26,7 +26,6 @@ import { daysUntil, siteTime } from "../../../src/lib/dates";
 import {
   getDietaryAlerts,
   getEvent,
-  getExistingRSVP,
   getItems,
   getGuests,
   getGuestCount,
@@ -36,7 +35,8 @@ import {
   getDatePoll,
   getDatePollVotes,
 } from "../../../src/lib/db";
-import { inviteCodeMatches, inviteCookie, inviteCookieName } from "../../../src/lib/invite";
+import { hasEventAccess } from "../../../src/lib/eventAccess";
+import { inviteCodeMatches, inviteCookies, inviteCookieName } from "../../../src/lib/invite";
 import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
 import type {
@@ -564,21 +564,22 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     // redirect so the code doesn't linger in the address bar or history.
     const linkCode = typeof query.invite === "string" ? query.invite : undefined;
     if (linkCode && linkCode !== "true" && inviteCodeMatches(event, linkCode)) {
-      res.setHeader("Set-Cookie", inviteCookie(eventId, linkCode));
+      res.setHeader("Set-Cookie", inviteCookies(eventId, linkCode));
       return { redirect: { destination: `/events/${eventId}?invite=true`, permanent: false } };
     }
 
     const cookieCode = parseCookies(req.headers.cookie ?? "")[inviteCookieName(eventId)];
     let hasAccess = inviteCodeMatches(event, cookieCode);
 
-    if (!hasAccess) {
+    if (hasAccess && cookieCode) {
+      // Re-issue the cookie: older ones were scoped to this page's path and
+      // never reached the API routes, which now apply the same gate.
+      res.setHeader("Set-Cookie", inviteCookies(eventId, cookieCode));
+    } else {
       // Hosts and admins own the code, and signed-in guests already RSVP'd —
       // neither should be asked for it, on any device.
       const session = await getServerSession(req, res, authOptions);
-      const userId = (session as any)?.userId as string | undefined;
-      hasAccess =
-        canEditEvent(event, session) ||
-        (!!userId && !!(await getExistingRSVP(site.tenantId, eventId, userId)));
+      hasAccess = await hasEventAccess(event, undefined, session);
     }
 
     if (!hasAccess) {

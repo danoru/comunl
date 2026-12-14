@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { z } from "zod";
 
 import { getComments, addComment, deleteComment } from "../../../src/lib/db";
+import { requireEventAccess } from "../../../src/lib/eventAccess";
 import { getSiteConfig } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
@@ -24,11 +25,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const userId = (session as any)?.userId as string | undefined;
 
   if (req.method === "GET") {
+    if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
     const comments = await getComments(tenantId, eventId);
     return res.status(200).json(comments);
   }
 
   if (req.method === "POST") {
+    if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
+
     const result = CreateCommentSchema.safeParse(req.body);
     if (!result.success) {
       return res.status(400).json({

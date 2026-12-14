@@ -2,6 +2,8 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 import { requireApiSession, requireEventEditor } from "../../../../src/lib/auth";
 import { deleteItem, getEvent, getItem, getUser, updateItem } from "../../../../src/lib/db";
+import { requireEventAccess } from "../../../../src/lib/eventAccess";
+import { canEditEvent } from "../../../../src/lib/permissions";
 import { getSiteConfig } from "../../../../src/models";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -21,6 +23,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const action = (req.body as { action?: string })?.action;
 
     if (action === "claim") {
+      if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
       if (item.userId) {
         return res.status(409).json({ message: "Already claimed" });
       }
@@ -38,12 +41,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const event = await getEvent(tenantId, eventId);
       if (!event) return res.status(404).json({ message: "Event not found" });
 
-      const isEditor =
-        auth.isAdmin ||
-        event.createdBy === auth.userId ||
-        (event.hosts ?? []).includes(auth.userId);
-
-      if (item.userId !== auth.userId && !isEditor) {
+      if (item.userId !== auth.userId && !canEditEvent(event, auth)) {
         return res.status(403).json({ message: "Not authorized to unclaim" });
       }
 

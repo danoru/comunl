@@ -37,7 +37,12 @@ export const CreateEventSchema = EventSchema.omit({
   date: z.coerce.date(),
 });
 
-export const UpdateEventSchema = partialUpdate(CreateEventSchema);
+// What a PATCH may change. Ownership and the invite code are not editable this
+// way: createdBy never changes, hostUserIds is kept in step with hosts by the
+// API, and the code is only ever rotated through /api/[eventId]/invite-code.
+export const UpdateEventSchema = partialUpdate(
+  CreateEventSchema.omit({ createdBy: true, hostUserIds: true, inviteCode: true })
+);
 
 export type DateStatus = z.infer<typeof DateStatusSchema>;
 export type Event = z.infer<typeof EventSchema>;

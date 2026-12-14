@@ -2,7 +2,8 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 
 import { requireEventEditor } from "../../../../src/lib/auth";
-import { getEvent, getItems, addItem, getUser } from "../../../../src/lib/db";
+import { getItems, addItem, getUser } from "../../../../src/lib/db";
+import { requireEventAccess } from "../../../../src/lib/eventAccess";
 import { getSiteConfig, CreateItemSchema } from "../../../../src/models";
 import { authOptions } from "../../auth/[...nextauth]";
 
@@ -13,11 +14,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const userId = (session as any)?.userId as string | undefined;
 
   if (req.method === "GET") {
+    if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
     const items = await getItems(tenantId, eventId);
     return res.status(200).json(items);
   }
 
   if (req.method === "POST") {
+    const event = await requireEventAccess(req, res, tenantId, eventId);
+    if (!event) return;
+
     const result = CreateItemSchema.safeParse(req.body);
     if (!result.success) {
       return res.status(400).json({
@@ -27,9 +32,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (result.data.itemType === "host-rec") {
-      const event = await getEvent(tenantId, eventId);
-      if (!event) return res.status(404).json({ message: "Event not found" });
-
       const auth = await requireEventEditor(req, res, event);
       if (!auth) return;
 

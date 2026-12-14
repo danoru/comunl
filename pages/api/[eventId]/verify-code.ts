@@ -5,7 +5,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 import { getEvent } from "../../../src/lib/db";
-import { inviteCodeMatches, inviteCookie } from "../../../src/lib/invite";
+import { inviteCodeMatches, inviteCookies } from "../../../src/lib/invite";
 import { getSiteConfig } from "../../../src/models";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -29,7 +29,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(403).json({ message: "Invalid invite code" });
   }
 
-  res.setHeader("Set-Cookie", inviteCookie(eventId, code));
+  res.setHeader("Set-Cookie", inviteCookies(eventId, code));
 
   return res.status(200).json({ success: true });
 }

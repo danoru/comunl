@@ -33,6 +33,7 @@ import { adminGuard, getSession } from "../../../src/lib/auth";
 import { SITE_TIMEZONE, siteTime } from "../../../src/lib/dates";
 import { getEvent, getGuests, getItems } from "../../../src/lib/db";
 import { inviteUrl } from "../../../src/lib/invite";
+import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig } from "../../../src/models";
 import type { SerializedEvent, SerializedGuest, SerializedItem } from "../../../src/models";
 import { tokens } from "../../../src/styles/theme";
@@ -64,6 +65,12 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [saveSuccess, setSaveSuccess] = React.useState(false);
 
   const [hosts, setHosts] = React.useState<HostUser[]>([]);
+  // Hosts load asynchronously; until they have, `hosts` is not the real list
+  // and must not be saved (it would wipe the co-hosts).
+  const [hostsLoaded, setHostsLoaded] = React.useState(!event.hosts?.length);
+  // Hosts the lookup couldn't resolve to a profile are kept as they are rather
+  // than silently dropped on the next save.
+  const [unresolvedHostIds, setUnresolvedHostIds] = React.useState<string[]>([]);
   const [items, setItems] = React.useState<SerializedItem[]>(initialItems);
   const [guests, setGuests] = React.useState<SerializedGuest[]>(initialGuests);
   const [newRec, setNewRec] = React.useState("");
@@ -123,7 +130,9 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           image: image.trim() || flyer.trim(),
           isFeatured,
           isGuestOnly,
-          hosts: hosts.map((h) => h.userId),
+          ...(canManageHosts && hostsLoaded
+            ? { hosts: [...hosts.map((h) => h.userId), ...unresolvedHostIds] }
+            : {}),
         }),
       });
 
@@ -462,7 +471,11 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         <Divider sx={{ my: 3 }} />
         <SectionLabel>Co-Hosts</SectionLabel>
 
-        <CoHostPicker disabled={!canManageHosts} value={hosts} onChange={setHosts} />
+        <CoHostPicker
+          disabled={!canManageHosts || !hostsLoaded}
+          value={hosts}
+          onChange={setHosts}
+        />
 
         <Divider sx={{ my: 3 }} />
 
@@ -793,10 +806,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
 
   if (guard !== null) {
     const session = await getSession(context);
-    const userId = (session as any)?.userId as string | undefined;
-    const isHost = !!userId && (event.hosts ?? []).includes(userId);
-    const isCreator = !!userId && event.createdBy === userId;
-    if (!isHost && !isCreator) return guard;
+    if (!canEditEvent(event, session)) return guard;
   }
 
   const [initialGuests, initialItems] = await Promise.all([

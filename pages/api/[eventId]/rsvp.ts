@@ -10,6 +10,8 @@ import {
   getEvent,
   getTenant,
 } from "../../../src/lib/db";
+import { requireEventAccess } from "../../../src/lib/eventAccess";
+import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
@@ -25,14 +27,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const userId = (session as any)?.userId as string | undefined;
 
   if (req.method === "GET") {
+    if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
     const guests = await getGuests(tenantId, eventId);
     return res.status(200).json(guests);
   }
 
   if (req.method === "POST") {
-    const [event, tenant] = await Promise.all([getEvent(tenantId, eventId), getTenant(tenantId)]);
-
-    if (!event) return res.status(404).json({ message: "Event not found" });
+    const [event, tenant] = await Promise.all([
+      requireEventAccess(req, res, tenantId, eventId),
+      getTenant(tenantId),
+    ]);
+    if (!event) return;
 
     const tenantDefault = tenant?.allowAnonymousGuests ?? true;
     const allowAnon = resolveAnonymousGuests(event, tenantDefault);
@@ -80,8 +85,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const event = await getEvent(tenantId, eventId);
     if (!event) return res.status(404).json({ message: "Event not found" });
 
-    const isAdmin = (session as any)?.isAdmin ?? false;
-    const isEditor = isAdmin || event.createdBy === userId || (event.hosts ?? []).includes(userId);
+    const isEditor = canEditEvent(event, session);
 
     const deleted = await deleteGuest(tenantId, eventId, guestId, isEditor ? undefined : userId);
     if (!deleted) return res.status(404).json({ message: "RSVP not found" });

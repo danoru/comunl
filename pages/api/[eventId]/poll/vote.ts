@@ -3,18 +3,23 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 
 import {
-  getEvent,
   getTenant,
   getDatePoll,
   upsertDatePollVote,
   deleteDatePollVote,
 } from "../../../../src/lib/db";
+import { requireEventAccess } from "../../../../src/lib/eventAccess";
 import { generateInviteCode } from "../../../../src/lib/nanoid";
 import { notifyPollVote } from "../../../../src/lib/notify";
 import { getSiteConfig, resolveAnonymousGuests, CastVoteSchema } from "../../../../src/models";
 import { authOptions } from "../../auth/[...nextauth]";
 
 const PARTICIPANT_COOKIE = "poll_participant";
+
+// Anonymous keys always carry the "a_" prefix. Signed-in voters use
+// "u_<userId>", which must never be accepted from a cookie — otherwise anyone
+// could edit or withdraw a signed-in voter's ballot by forging it.
+const ANON_KEY_RE = /^a_[A-Za-z0-9_-]{4,62}$/;
 
 // Signed-in voters get a stable key from their userId; anonymous voters get a
 // per-browser cookie key so they can edit their own vote. Forgeable, but the
@@ -27,7 +32,7 @@ function resolveParticipant(
   if (userId) return `u_${userId}`;
 
   const existing = req.cookies[PARTICIPANT_COOKIE];
-  if (existing && /^[A-Za-z0-9_-]{4,64}$/.test(existing)) return existing;
+  if (existing && ANON_KEY_RE.test(existing)) return existing;
 
   const key = `a_${generateInviteCode()}`;
   res.setHeader(
@@ -51,12 +56,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method === "POST") {
     const [event, tenant, poll] = await Promise.all([
-      getEvent(tenantId, eventId),
+      requireEventAccess(req, res, tenantId, eventId),
       getTenant(tenantId),
       getDatePoll(tenantId, eventId),
     ]);
 
-    if (!event) return res.status(404).json({ message: "Event not found" });
+    if (!event) return;
     if (!poll) return res.status(404).json({ message: "No date poll for this event" });
     if (poll.status === "locked") {
       return res.status(409).json({ message: "Voting is closed — the date is locked" });
@@ -116,7 +121,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   if (req.method === "DELETE") {
-    const participantKey = userId ? `u_${userId}` : req.cookies[PARTICIPANT_COOKIE];
+    const cookieKey = req.cookies[PARTICIPANT_COOKIE];
+    const anonKey = cookieKey && ANON_KEY_RE.test(cookieKey) ? cookieKey : undefined;
+    const participantKey = userId ? `u_${userId}` : anonKey;
     if (!participantKey) return res.status(404).json({ message: "No vote to withdraw" });
 
     const deleted = await deleteDatePollVote(tenantId, eventId, participantKey);
