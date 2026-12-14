@@ -1,5 +1,6 @@
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
+import Link from "next/link";
 import React from "react";
 
 import type { SiteConfig } from "../../models";
@@ -90,6 +91,10 @@ export default function Layout({ siteConfig, children }: LayoutProps) {
         {siteConfig.isInstance && <PoweredBy />}
         <Typography variant="caption">
           © {new Date().getFullYear()} {siteConfig.isInstance ? siteConfig.name : "Comunl"}
+          {" · "}
+          <Link href="/privacy" style={{ color: "inherit" }}>
+            Privacy
+          </Link>
         </Typography>
       </Box>
 

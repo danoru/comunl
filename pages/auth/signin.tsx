@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import Head from "next/head";
+import Link from "next/link";
 import { useRouter } from "next/router";
 import { signIn } from "next-auth/react";
 import React from "react";
@@ -119,7 +120,10 @@ export default function SignInPage() {
           </Button>
 
           <Typography sx={{ color: tokens.muted }} variant="caption">
-            We use Google to keep things simple.
+            We use Google to keep things simple.{" "}
+            <Link href="/privacy" style={{ color: "inherit" }}>
+              What we store
+            </Link>
           </Typography>
         </Box>
       </Box>
