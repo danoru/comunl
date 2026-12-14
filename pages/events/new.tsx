@@ -1,4 +1,3 @@
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
@@ -20,6 +19,7 @@ import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
 import CoHostPicker, { type HostUser } from "../../src/components/events/CoHostPicker";
+import { apiErrorMessage, useToast } from "../../src/components/Toast";
 import { SITE_TIMEZONE, siteTime } from "../../src/lib/dates";
 import { getSiteConfig } from "../../src/models";
 import { tokens } from "../../src/styles/theme";
@@ -71,7 +71,7 @@ export default function NewEventPage() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [serverError, setServerError] = useState("");
+  const toast = useToast();
 
   const { data: session } = useSession();
   const isAdmin = (session as any)?.isAdmin ?? false;
@@ -137,7 +137,6 @@ export default function NewEventPage() {
   async function handleSubmit() {
     if (!validate()) return;
     setSubmitting(true);
-    setServerError("");
 
     try {
       const allowAnonymous: boolean | null =
@@ -176,31 +175,37 @@ export default function NewEventPage() {
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        setServerError(data.message ?? "Something went wrong. Please try again.");
+        toast.error(await apiErrorMessage(res, "Couldn't create the event. Try again."));
         return;
       }
 
       const event = await res.json();
 
       if (form.pollDates) {
-        const pollRes = await fetch(`/api/${event.id}/poll`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            options: proposed.map((d) => ({ start: d.toISOString() })),
-          }),
-        });
-        if (!pollRes.ok) {
-          const data = await pollRes.json();
-          setServerError(data.message ?? "Event created, but the date poll failed.");
+        let pollSaved = false;
+        try {
+          const pollRes = await fetch(`/api/${event.id}/poll`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              options: proposed.map((d) => ({ start: d.toISOString() })),
+            }),
+          });
+          pollSaved = pollRes.ok;
+        } catch {}
+        if (!pollSaved) {
+          // The event exists now; staying on the form would let a retry duplicate it.
+          toast.error(
+            "Event created, but the date poll couldn't be saved. Add it from the event's admin page."
+          );
+          router.push(`/events/${event.id}/admin`);
           return;
         }
       }
 
       router.push(`/events/${event.id}`);
     } catch {
-      setServerError("Network error — please try again.");
+      toast.error("Couldn't create the event. Try again.");
     } finally {
       setSubmitting(false);
     }
@@ -232,12 +237,6 @@ export default function NewEventPage() {
             Create an Event
           </Typography>
         </Box>
-
-        {serverError && (
-          <Alert severity="error" sx={{ mb: 3, borderRadius: "12px" }}>
-            {serverError}
-          </Alert>
-        )}
 
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
           <SectionLabel>Event Details</SectionLabel>

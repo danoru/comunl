@@ -1,4 +1,3 @@
-import Alert from "@mui/material/Alert";
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -12,6 +11,7 @@ import { getServerSession } from "next-auth/next";
 import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
+import { apiErrorMessage, useToast } from "../../src/components/Toast";
 import { getIntents, getMutualIds } from "../../src/lib/db";
 import { getSiteConfig, isMainSite } from "../../src/models";
 import type { SerializedIntent } from "../../src/models";
@@ -28,7 +28,6 @@ interface RallyPageProps {
 
 export default function RallyPage({ initialIntents }: RallyPageProps) {
   const [intents, setIntents] = useState(initialIntents);
-  const [error, setError] = useState("");
   const { data: session } = useSession();
   const sessionUserId = ((session as any)?.userId as string | undefined) ?? null;
   const isAdmin = (session as any)?.isAdmin ?? false;
@@ -54,16 +53,7 @@ export default function RallyPage({ initialIntents }: RallyPageProps) {
           </Typography>
         </Box>
 
-        {error && (
-          <Alert severity="error" sx={{ borderRadius: "12px", mb: 2 }} onClose={() => setError("")}>
-            {error}
-          </Alert>
-        )}
-
-        <Composer
-          onCreated={(intent) => setIntents((prev) => [intent, ...prev])}
-          onError={setError}
-        />
+        <Composer onCreated={(intent) => setIntents((prev) => [intent, ...prev])} />
 
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.75, mt: 2.5 }}>
           {intents.length === 0 && (
@@ -81,7 +71,6 @@ export default function RallyPage({ initialIntents }: RallyPageProps) {
               intent={intent}
               isAdmin={isAdmin}
               sessionUserId={sessionUserId}
-              onError={setError}
               onRemove={(id) => setIntents((prev) => prev.filter((i) => i.id !== id))}
               onUpdate={replaceIntent}
             />
@@ -92,13 +81,8 @@ export default function RallyPage({ initialIntents }: RallyPageProps) {
   );
 }
 
-function Composer({
-  onCreated,
-  onError,
-}: {
-  onCreated: (intent: SerializedIntent) => void;
-  onError: (message: string) => void;
-}) {
+function Composer({ onCreated }: { onCreated: (intent: SerializedIntent) => void }) {
+  const toast = useToast();
   const [activity, setActivity] = useState("");
   const [place, setPlace] = useState("");
   const [timeframe, setTimeframe] = useState("");
@@ -110,7 +94,6 @@ function Composer({
   async function post() {
     if (!activity.trim()) return;
     setPosting(true);
-    onError("");
     try {
       const res = await fetch("/api/intents", {
         method: "POST",
@@ -122,11 +105,11 @@ function Composer({
           visibility: friendsOnly ? "friends" : "public",
         }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        onError(data.message ?? "Couldn't post that — try again");
+        toast.error(await apiErrorMessage(res, "Couldn't post that. Try again."));
         return;
       }
+      const data = await res.json();
       onCreated(data);
       setActivity("");
       setPlace("");
@@ -134,7 +117,7 @@ function Composer({
       setShowPlace(false);
       setShowTimeframe(false);
     } catch {
-      onError("Network error — please try again");
+      toast.error("Couldn't post that. Try again.");
     } finally {
       setPosting(false);
     }
@@ -234,15 +217,14 @@ function RallyCard({
   isAdmin,
   onUpdate,
   onRemove,
-  onError,
 }: {
   intent: SerializedIntent;
   sessionUserId: string | null;
   isAdmin: boolean;
   onUpdate: (intent: SerializedIntent) => void;
   onRemove: (id: string) => void;
-  onError: (message: string) => void;
 }) {
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const isAuthor = !!sessionUserId && intent.userId === sessionUserId;
   const isIn = !!sessionUserId && intent.interested.some((i) => i.userId === sessionUserId);
@@ -251,19 +233,18 @@ function RallyCard({
 
   async function toggleInterest() {
     setBusy(true);
-    onError("");
     try {
       const res = await fetch(`/api/intents/${intent.id}/interest`, {
         method: isIn ? "DELETE" : "POST",
       });
-      const data = await res.json();
       if (!res.ok) {
-        onError(data.message ?? "Couldn't update — try again");
+        toast.error(await apiErrorMessage(res, "Couldn't update your response. Try again."));
         return;
       }
+      const data = await res.json();
       onUpdate(data);
     } catch {
-      onError("Network error — please try again");
+      toast.error("Couldn't update your response. Try again.");
     } finally {
       setBusy(false);
     }
@@ -271,7 +252,6 @@ function RallyCard({
 
   async function closeRally() {
     setBusy(true);
-    onError("");
     try {
       const res = await fetch(`/api/intents/${intent.id}`, {
         method: "PATCH",
@@ -279,13 +259,28 @@ function RallyCard({
         body: JSON.stringify({ status: "closed" }),
       });
       if (!res.ok) {
-        const data = await res.json();
-        onError(data.message ?? "Couldn't close this rally");
+        toast.error(await apiErrorMessage(res, "Couldn't close this rally. Try again."));
         return;
       }
       onRemove(intent.id);
     } catch {
-      onError("Network error — please try again");
+      toast.error("Couldn't close this rally. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeRally() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/intents/${intent.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't remove this rally. Try again."));
+        return;
+      }
+      onRemove(intent.id);
+    } catch {
+      toast.error("Couldn't remove this rally. Try again.");
     } finally {
       setBusy(false);
     }
@@ -473,12 +468,10 @@ function RallyCard({
               <>
                 {isAdmin && (
                   <Button
+                    disabled={busy}
                     size="small"
                     sx={{ color: tokens.muted }}
-                    onClick={async () => {
-                      await fetch(`/api/intents/${intent.id}`, { method: "DELETE" });
-                      onRemove(intent.id);
-                    }}
+                    onClick={removeRally}
                   >
                     Remove
                   </Button>

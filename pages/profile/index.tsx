@@ -2,7 +2,6 @@ import CelebrationRoundedIcon from "@mui/icons-material/CelebrationRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import { Chip } from "@mui/material";
-import Alert from "@mui/material/Alert";
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -16,6 +15,7 @@ import Link from "next/link";
 import { useSession, signIn, signOut } from "next-auth/react";
 import React, { useState, useEffect } from "react";
 
+import { apiErrorMessage, useToast } from "../../src/components/Toast";
 import type { SerializedUser, SerializedGuest } from "../../src/models";
 import { tokens } from "../../src/styles/theme";
 
@@ -38,12 +38,12 @@ const FIELDS: {
 
 export default function ProfilePage() {
   const { data: session, status } = useSession();
+  const toast = useToast();
   const [profile, setProfile] = useState<SerializedUser | null>(null);
   const [rsvps, setRsvps] = useState<SerializedGuest[]>([]);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Partial<SerializedUser>>({});
   const [saving, setSaving] = useState(false);
-  const [saveMsg, setSaveMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [otherDiet, setOtherDiet] = useState("");
 
@@ -52,20 +52,25 @@ export default function ProfilePage() {
     if (status !== "authenticated") return;
 
     Promise.all([
-      fetch("/api/users/profile").then((r) => r.json()),
-      fetch("/api/users/rsvps").then((r) => r.json()),
+      fetch("/api/users/profile").then(async (r) => {
+        if (!r.ok) throw new Error(await apiErrorMessage(r, "Couldn't load your profile."));
+        return r.json();
+      }),
+      fetch("/api/users/rsvps")
+        .then((r) => r.json())
+        .catch(() => []),
     ])
       .then(([profileData, rsvpData]) => {
         setProfile(profileData);
         setForm(profileData);
         setRsvps(Array.isArray(rsvpData) ? rsvpData : []);
       })
+      .catch(() => toast.error("Couldn't load your profile."))
       .finally(() => setLoading(false));
-  }, [status]);
+  }, [status, toast]);
 
   async function handleSave() {
     setSaving(true);
-    setSaveMsg("");
     try {
       const res = await fetch("/api/users/profile", {
         method: "PATCH",
@@ -78,15 +83,17 @@ export default function ProfilePage() {
           dietaryPreferences: form.dietaryPreferences,
         }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't save your profile. Try again."));
+        return;
+      }
       const updated = await res.json();
       setProfile(updated);
       setForm(updated);
       setEditing(false);
-      setSaveMsg("Profile updated!");
-      setTimeout(() => setSaveMsg(""), 3000);
+      toast.success("Profile updated");
     } catch {
-      setSaveMsg("Save failed — please try again.");
+      toast.error("Couldn't save your profile. Try again.");
     } finally {
       setSaving(false);
     }
@@ -167,15 +174,6 @@ export default function ProfilePage() {
             Sign out
           </Button>
         </Box>
-
-        {saveMsg && (
-          <Alert
-            severity={saveMsg.includes("failed") ? "error" : "success"}
-            sx={{ mb: 3, borderRadius: "12px" }}
-          >
-            {saveMsg}
-          </Alert>
-        )}
 
         {/* Profile fields */}
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>

@@ -9,6 +9,7 @@ import { getServerSession } from "next-auth/next";
 import React, { useState } from "react";
 
 import { EventCard } from "../../src/components/events/EventCard";
+import { apiErrorMessage, useToast } from "../../src/components/Toast";
 import {
   getUserByHandle,
   getFollowState,
@@ -43,6 +44,7 @@ export default function PublicProfilePage({
 }: ProfilePageProps) {
   const [followState, setFollowState] = useState(initialFollowState);
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
   const friend = isFriend(followState);
 
   async function toggleFollow() {
@@ -51,10 +53,14 @@ export default function PublicProfilePage({
       const res = await fetch(`/api/users/${profile.handle}/follow`, {
         method: followState.following ? "DELETE" : "POST",
       });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't update that follow. Try again."));
+        return;
+      }
       const data = await res.json();
-      if (res.ok) setFollowState(data.followState);
+      setFollowState(data.followState);
     } catch {
-      // leave state as-is; the button stays actionable
+      toast.error("Couldn't update that follow. Try again.");
     } finally {
       setBusy(false);
     }

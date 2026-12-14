@@ -13,6 +13,7 @@ import React, { useState } from "react";
 
 import type { SerializedItem } from "../../models";
 import { tokens } from "../../styles/theme";
+import { apiErrorMessage, useToast } from "../Toast";
 
 interface HostRecsWishlistProps {
   eventId: string;
@@ -22,6 +23,7 @@ interface HostRecsWishlistProps {
 
 export default function HostRecsWishlist({ eventId, items, onChange }: HostRecsWishlistProps) {
   const { data: session } = useSession();
+  const toast = useToast();
   const userId = (session as any)?.userId as string | undefined;
   const [pending, setPending] = useState<Set<string>>(new Set());
 
@@ -48,11 +50,22 @@ export default function HostRecsWishlist({ eventId, items, onChange }: HostRecsW
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        const fallback =
+          action === "claim"
+            ? "Couldn't claim that item. Try again."
+            : "Couldn't release that item. Try again.";
+        toast.error(await apiErrorMessage(res, fallback));
+        return;
+      }
       const updated: SerializedItem = await res.json();
       onChange(items.map((i) => (i._id === itemId ? updated : i)));
     } catch {
-      // silent — chip stays in its current state
+      toast.error(
+        action === "claim"
+          ? "Couldn't claim that item. Try again."
+          : "Couldn't release that item. Try again."
+      );
     } finally {
       setBusy(itemId, false);
     }

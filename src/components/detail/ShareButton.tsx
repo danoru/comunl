@@ -4,11 +4,11 @@
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ShareRoundedIcon from "@mui/icons-material/ShareRounded";
 import Button from "@mui/material/Button";
-import Snackbar from "@mui/material/Snackbar";
 import Tooltip from "@mui/material/Tooltip";
 import React, { useState } from "react";
 
 import { tokens } from "../../styles/theme";
+import { useToast } from "../Toast";
 
 interface ShareButtonProps {
   title: string;
@@ -21,7 +21,7 @@ interface ShareButtonProps {
 
 export default function ShareButton({ title, text, url, inviteCode }: ShareButtonProps) {
   const [copied, setCopied] = useState(false);
-  const [snackbar, setSnackbar] = useState(false);
+  const toast = useToast();
 
   async function handleShare() {
     const baseUrl = url ?? window.location.href;
@@ -45,7 +45,7 @@ export default function ShareButton({ title, text, url, inviteCode }: ShareButto
     try {
       await navigator.clipboard.writeText(finalUrl);
       setCopied(true);
-      setSnackbar(true);
+      toast.success("Link copied to clipboard");
       setTimeout(() => setCopied(false), 2500);
     } catch {
       window.prompt("Copy this link:", finalUrl);
@@ -88,22 +88,6 @@ export default function ShareButton({ title, text, url, inviteCode }: ShareButto
           {copied ? "Copied!" : "Share"}
         </Button>
       </Tooltip>
-
-      <Snackbar
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        autoHideDuration={2500}
-        message="Link copied to clipboard"
-        open={snackbar}
-        sx={{
-          "& .MuiSnackbarContent-root": {
-            borderRadius: "12px",
-            background: tokens.navy,
-            fontSize: "0.875rem",
-            fontWeight: 500,
-          },
-        }}
-        onClose={() => setSnackbar(false)}
-      />
     </>
   );
 }

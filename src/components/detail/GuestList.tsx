@@ -20,6 +20,7 @@ import React, { useState } from "react";
 
 import type { SerializedGuest } from "../../models";
 import { tokens } from "../../styles/theme";
+import { apiErrorMessage, useToast } from "../Toast";
 
 const PIP_COLORS = [
   tokens.orange,
@@ -178,6 +179,7 @@ export function RSVPBar({
   allowAnonymous,
   onRSVP,
 }: RSVPBarProps) {
+  const toast = useToast();
   const { data: session } = useSession();
   const userId = (session as any)?.userId as string | undefined;
   const isSignedIn = !!userId;
@@ -261,17 +263,19 @@ export function RSVPBar({
       });
 
       if (res.status === 409) {
-        setError("You've already RSVP'd to this event!");
-        setLoading(false);
+        toast.error("You've already RSVP'd to this event!");
         return;
       }
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't save your RSVP. Try again."));
+        return;
+      }
 
       const guest: SerializedGuest = await res.json();
       onRSVP(guest);
       setStep("done");
     } catch {
-      setError("Something went wrong. Please try again.");
+      toast.error("Couldn't save your RSVP. Try again.");
     } finally {
       setLoading(false);
     }
@@ -456,7 +460,15 @@ export function RSVPBar({
                   label="Your name *"
                   value={anonName}
                   onChange={(e) => setAnonName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && setStep("additional")}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    if (!anonName.trim()) {
+                      setError("Please enter your name.");
+                      return;
+                    }
+                    setError("");
+                    setStep("additional");
+                  }}
                 />
               ) : (
                 <Box sx={{ textAlign: "center", py: 2 }}>

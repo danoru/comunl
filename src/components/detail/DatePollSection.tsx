@@ -10,6 +10,7 @@ import React from "react";
 import { siteTime } from "../../lib/dates";
 import type { SerializedDatePoll, SerializedDatePollVote, VoteResponse } from "../../models";
 import { tokens } from "../../styles/theme";
+import { apiErrorMessage, useToast } from "../Toast";
 
 const YELLOW_BG = "rgba(255,209,102,0.28)";
 const YELLOW_INK = "#8A6400";
@@ -42,6 +43,7 @@ export default function DatePollSection({
   sessionUserId,
 }: DatePollSectionProps) {
   const router = useRouter();
+  const toast = useToast();
   const [votes, setVotes] = React.useState(initialVotes);
   const [saving, setSaving] = React.useState(false);
   const [locking, setLocking] = React.useState(false);
@@ -104,16 +106,16 @@ export default function DatePollSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ displayName: displayName.trim(), responses: myResponses }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        setError(data.message ?? "Couldn't save your votes — try again");
+        toast.error(await apiErrorMessage(res, "Couldn't save your votes. Try again."));
         return;
       }
+      const data = await res.json();
       setVotes((prev) => [...prev.filter((v) => v.participantKey !== data.participantKey), data]);
       setDirty(false);
       setSaved(true);
     } catch {
-      setError("Network error — please try again");
+      toast.error("Couldn't save your votes. Try again.");
     } finally {
       setSaving(false);
     }
@@ -129,14 +131,13 @@ export default function DatePollSection({
         body: JSON.stringify({ action: "lock", optionId }),
       });
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.message ?? "Couldn't lock the date — try again");
+        toast.error(await apiErrorMessage(res, "Couldn't lock the date. Try again."));
         return;
       }
       // The event date just changed server-side — refresh the whole page.
       router.replace(router.asPath);
     } catch {
-      setError("Network error — please try again");
+      toast.error("Couldn't lock the date. Try again.");
     } finally {
       setLocking(false);
     }

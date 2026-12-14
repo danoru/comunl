@@ -3,7 +3,6 @@ import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -29,6 +28,7 @@ import { useSession } from "next-auth/react";
 import React from "react";
 
 import CoHostPicker, { type HostUser } from "../../../src/components/events/CoHostPicker";
+import { apiErrorMessage, useToast } from "../../../src/components/Toast";
 import { adminGuard, getSession } from "../../../src/lib/auth";
 import { SITE_TIMEZONE, siteTime } from "../../../src/lib/dates";
 import { getEvent, getGuests, getItems } from "../../../src/lib/db";
@@ -46,6 +46,7 @@ interface AdminPageProps {
 
 export default function AdminPage({ event, initialGuests, initialItems }: AdminPageProps) {
   const router = useRouter();
+  const toast = useToast();
 
   const [title, setTitle] = React.useState(event.title);
   const [description, setDescription] = React.useState(event.description ?? "");
@@ -61,8 +62,6 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const canManageHosts = isAdmin || event.createdBy === currentUserId;
 
   const [saving, setSaving] = React.useState(false);
-  const [saveError, setSaveError] = React.useState("");
-  const [saveSuccess, setSaveSuccess] = React.useState(false);
 
   const [hosts, setHosts] = React.useState<HostUser[]>([]);
   // Hosts load asynchronously; until they have, `hosts` is not the real list
@@ -82,7 +81,6 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [inviteCode, setInviteCode] = React.useState(event.inviteCode);
   const [resetOpen, setResetOpen] = React.useState(false);
   const [resetting, setResetting] = React.useState(false);
-  const [resetError, setResetError] = React.useState("");
   const [eventUrl, setEventUrl] = React.useState("");
   React.useEffect(() => {
     setEventUrl(
@@ -95,18 +93,17 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
 
   async function handleResetInvite() {
     setResetting(true);
-    setResetError("");
     try {
       const res = await fetch(`/api/${event.id}/invite-code`, { method: "POST" });
-      const data = await res.json();
       if (!res.ok) {
-        setResetError(data.message ?? "Reset failed");
+        toast.error(await apiErrorMessage(res, "Couldn't reset the invite link. Try again."));
         return;
       }
+      const data = await res.json();
       setInviteCode(data.inviteCode);
       setResetOpen(false);
     } catch {
-      setResetError("Something went wrong. Please try again.");
+      toast.error("Couldn't reset the invite link. Try again.");
     } finally {
       setResetting(false);
     }
@@ -114,8 +111,6 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
 
   async function handleSave() {
     setSaving(true);
-    setSaveError("");
-    setSaveSuccess(false);
 
     try {
       const res = await fetch(`/api/${event.id}`, {
@@ -137,15 +132,13 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        setSaveError(data.message ?? "Save failed");
+        toast.error(await apiErrorMessage(res, "Couldn't save your changes. Try again."));
         return;
       }
 
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
+      toast.success("Changes saved");
     } catch {
-      setSaveError("Network error — please try again.");
+      toast.error("Couldn't save your changes. Try again.");
     } finally {
       setSaving(false);
     }
@@ -162,11 +155,15 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ item: trimmed, itemType: "host-rec" }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't add that recommendation. Try again."));
+        return;
+      }
       const item: SerializedItem = await res.json();
       setItems((prev) => [...prev, item]);
       setNewRec("");
     } catch {
+      toast.error("Couldn't add that recommendation. Try again.");
     } finally {
       setAddingRec(false);
     }
@@ -174,29 +171,45 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
 
   async function handleRemoveItem(itemId: string) {
     try {
-      await fetch(`/api/${event.id}/items/${itemId}`, { method: "DELETE" });
+      const res = await fetch(`/api/${event.id}/items/${itemId}`, { method: "DELETE" });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't remove that item. Try again."));
+        return;
+      }
       setItems((prev) => prev.filter((i) => i._id !== itemId));
     } catch {}
   }
 
   async function handleRemoveGuest(guestId: string) {
     try {
-      await fetch(`/api/${event.id}/rsvp`, {
+      const res = await fetch(`/api/${event.id}/rsvp`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ guestId }),
       });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't remove that guest. Try again."));
+        return;
+      }
       setGuests((prev) => prev.filter((g) => g._id !== guestId));
-    } catch {}
+    } catch {
+      toast.error("Couldn't remove that guest. Try again.");
+    }
   }
 
   async function handleDelete() {
     setDeleting(true);
     try {
       const res = await fetch(`/api/${event.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't delete the event. Try again."));
+        setDeleting(false);
+        setDeleteOpen(false);
+        return;
+      }
       router.push("/events");
     } catch {
+      toast.error("Couldn't delete the event. Try again.");
       setDeleting(false);
       setDeleteOpen(false);
     }
@@ -207,7 +220,13 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
     fetch(`/api/users/search?ids=${event.hosts.join(",")}`)
       .then((r) => r.json())
       .then((data) => {
-        if (Array.isArray(data)) setHosts(data);
+        if (Array.isArray(data)) {
+          setHosts(data);
+          setUnresolvedHostIds(
+            (event.hosts ?? []).filter((id) => !data.some((u: HostUser) => u.userId === id))
+          );
+          setHostsLoaded(true);
+        }
       })
       .catch(() => {});
   }, []);
@@ -263,17 +282,6 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             View Event
           </Button>
         </Box>
-
-        {saveSuccess && (
-          <Alert severity="success" sx={{ mb: 3, borderRadius: "12px" }}>
-            Changes saved successfully.
-          </Alert>
-        )}
-        {saveError && (
-          <Alert severity="error" sx={{ mb: 3, borderRadius: "12px" }}>
-            {saveError}
-          </Alert>
-        )}
 
         <SectionLabel>Sharing</SectionLabel>
 
@@ -682,11 +690,6 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             The current link and code stop working right away. Guests who RSVP&apos;d while signed
             in keep access; anyone else will need the new link.
           </Typography>
-          {resetError && (
-            <Alert severity="error" sx={{ mt: 2 }}>
-              {resetError}
-            </Alert>
-          )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button sx={{ borderRadius: 100 }} onClick={() => setResetOpen(false)}>

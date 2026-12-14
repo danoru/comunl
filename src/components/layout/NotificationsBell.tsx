@@ -14,6 +14,7 @@ import React from "react";
 import { pushSupported, getPushSubscription, enablePush, disablePush } from "../../lib/pushClient";
 import type { SerializedNotification } from "../../models";
 import { tokens } from "../../styles/theme";
+import { useToast } from "../Toast";
 
 dayjs.extend(relativeTime);
 
@@ -26,6 +27,7 @@ function subjectHref(subject: SerializedNotification["subject"]): string {
 export default function NotificationsBell() {
   const { data: session } = useSession();
   const router = useRouter();
+  const toast = useToast();
   const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
   const [notifications, setNotifications] = React.useState<SerializedNotification[]>([]);
   const [unreadCount, setUnreadCount] = React.useState(0);
@@ -45,11 +47,26 @@ export default function NotificationsBell() {
     const was = pushState;
     setPushState("busy");
     if (was === "on") {
-      await disablePush();
-      setPushState("off");
+      try {
+        await disablePush();
+        setPushState("off");
+      } catch {
+        setPushState("on");
+        toast.error("Couldn't turn off notifications. Try again.");
+      }
     } else {
-      const result = await enablePush();
-      setPushState(result === "enabled" ? "on" : "off");
+      try {
+        const result = await enablePush();
+        setPushState(result === "enabled" ? "on" : "off");
+        if (result === "denied") {
+          toast.error("Notifications are blocked. Allow them in your browser settings.");
+        } else if (result !== "enabled") {
+          toast.error("Couldn't turn on notifications. Try again.");
+        }
+      } catch {
+        setPushState("off");
+        toast.error("Couldn't turn on notifications. Try again.");
+      }
     }
   }
 

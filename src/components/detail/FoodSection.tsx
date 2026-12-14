@@ -13,6 +13,7 @@ import React, { useState } from "react";
 import type { ItemType, SerializedItem } from "../../models";
 import { resolveItemAttribution } from "../../models";
 import { tokens } from "../../styles/theme";
+import { apiErrorMessage, useToast } from "../Toast";
 
 const CATEGORY_META: Record<ItemType, { label: string; icon: string; placeholder: string }> = {
   main: { label: "Main Dishes", icon: "🍖", placeholder: "e.g. BBQ ribs, pasta salad…" },
@@ -41,19 +42,18 @@ export default function FoodSection({
   onItemAdded,
 }: FoodSectionProps) {
   const { data: session } = useSession();
+  const toast = useToast();
   const meta = CATEGORY_META[category];
   const categoryItems = items.filter((i) => i.itemType === category);
 
   const [adding, setAdding] = useState(false);
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
 
   async function handleSubmit() {
     const trimmed = value.trim();
     if (!trimmed) return;
     setLoading(true);
-    setError("");
 
     try {
       const res = await fetch(`/api/${eventId}/items`, {
@@ -67,14 +67,17 @@ export default function FoodSection({
         }),
       });
 
-      if (!res.ok) throw new Error("Failed to add item");
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't add that. Try again."));
+        return;
+      }
 
       const newItem: SerializedItem = await res.json();
       onItemAdded(newItem);
       setValue("");
       setAdding(false);
     } catch {
-      setError("Couldn't save — please try again.");
+      toast.error("Couldn't add that. Try again.");
     } finally {
       setLoading(false);
     }
@@ -164,11 +167,6 @@ export default function FoodSection({
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
           />
-          {error && (
-            <Typography color="error" variant="caption">
-              {error}
-            </Typography>
-          )}
           <Button
             disabled={loading || !value.trim()}
             size="small"

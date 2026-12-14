@@ -14,6 +14,7 @@ import React, { useState } from "react";
 
 import type { SerializedComment } from "../../models";
 import { tokens } from "../../styles/theme";
+import { apiErrorMessage, useToast } from "../Toast";
 
 dayjs.extend(relativeTime);
 
@@ -27,6 +28,7 @@ interface CommentSectionProps {
 
 export default function CommentSection({ eventId, initialComments }: CommentSectionProps) {
   const { data: session } = useSession();
+  const toast = useToast();
   const userId = (session as any)?.userId as string | undefined;
   const isAdmin = (session as any)?.isAdmin ?? false;
   const userName = session?.user?.name ?? "";
@@ -71,7 +73,10 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
         }),
       });
 
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't post your comment. Try again."));
+        return;
+      }
 
       const comment: SerializedComment = await res.json();
       setComments((prev) => [...prev, comment]);
@@ -79,7 +84,7 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
       setImageUrl("");
       setShowImage(false);
     } catch {
-      setError("Couldn't post comment — please try again.");
+      toast.error("Couldn't post your comment. Try again.");
     } finally {
       setSubmitting(false);
     }
@@ -87,14 +92,18 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
 
   async function handleDelete(commentId: string) {
     try {
-      await fetch(`/api/${eventId}/comments`, {
+      const res = await fetch(`/api/${eventId}/comments`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ commentId }),
       });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't delete that comment. Try again."));
+        return;
+      }
       setComments((prev) => prev.filter((c) => c._id !== commentId));
     } catch {
-      // silent
+      toast.error("Couldn't delete that comment. Try again.");
     }
   }
 

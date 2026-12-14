@@ -11,6 +11,7 @@ import * as React from "react";
 
 import Layout from "@/components/layout/Layout";
 import OpenGraph from "@/components/OpenGraph";
+import { ToastProvider } from "@/components/Toast";
 import { getSiteConfig } from "@/models";
 import theme from "@/styles/theme";
 
@@ -68,9 +69,11 @@ export default function MyApp({ Component, pageProps }: AppPropsWithSession) {
             <meta content="black-translucent" name="apple-mobile-web-app-status-bar-style" />
           </Head>
           <OpenGraph />
-          <Layout siteConfig={site}>
-            <Component {...pageProps} />
-          </Layout>
+          <ToastProvider>
+            <Layout siteConfig={site}>
+              <Component {...pageProps} />
+            </Layout>
+          </ToastProvider>
         </LocalizationProvider>
       </ThemeProvider>
     </SessionProvider>

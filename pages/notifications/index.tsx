@@ -10,6 +10,7 @@ import Link from "next/link";
 import { getServerSession } from "next-auth/next";
 import React from "react";
 
+import { useToast } from "../../src/components/Toast";
 import { getNotifications, markNotificationsRead } from "../../src/lib/db";
 import {
   pushSupported,
@@ -35,6 +36,7 @@ interface NotificationsPageProps {
 }
 
 export default function NotificationsPage({ notifications }: NotificationsPageProps) {
+  const toast = useToast();
   const [pushState, setPushState] = React.useState<"unsupported" | "off" | "on" | "busy">(
     "unsupported"
   );
@@ -51,11 +53,26 @@ export default function NotificationsPage({ notifications }: NotificationsPagePr
     const was = pushState;
     setPushState("busy");
     if (was === "on") {
-      await disablePush();
-      setPushState("off");
+      try {
+        await disablePush();
+        setPushState("off");
+      } catch {
+        setPushState("on");
+        toast.error("Couldn't turn off notifications. Try again.");
+      }
     } else {
-      const result = await enablePush();
-      setPushState(result === "enabled" ? "on" : "off");
+      try {
+        const result = await enablePush();
+        setPushState(result === "enabled" ? "on" : "off");
+        if (result === "denied") {
+          toast.error("Notifications are blocked. Allow them in your browser settings.");
+        } else if (result !== "enabled") {
+          toast.error("Couldn't turn on notifications. Try again.");
+        }
+      } catch {
+        setPushState("off");
+        toast.error("Couldn't turn on notifications. Try again.");
+      }
     }
   }
 
