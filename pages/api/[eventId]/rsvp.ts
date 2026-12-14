@@ -5,13 +5,18 @@ import { z } from "zod";
 import {
   getGuests,
   addGuest,
+  addGuestOnce,
   getExistingRSVP,
+  guestOwnedBy,
+  updateGuest,
   deleteGuest,
   getEvent,
   getTenant,
 } from "../../../src/lib/db";
 import { requireEventAccess } from "../../../src/lib/eventAccess";
+import { ensureGuestToken, readGuestToken } from "../../../src/lib/guestToken";
 import { canEditEvent } from "../../../src/lib/permissions";
+import { rateLimit } from "../../../src/lib/rateLimit";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
@@ -23,6 +28,15 @@ const CreateRSVPSchema = z.object({
     .default([]),
   // Hosts only: add someone who is coming but won't RSVP on the site themselves.
   addedByHost: z.boolean().optional(),
+});
+
+const UpdateRSVPSchema = z.object({
+  guestId: z.string().min(1),
+  displayName: z.string().trim().min(1, "Name is required").max(100).optional(),
+  additionalGuests: z
+    .array(z.object({ name: z.string().max(100).optional() }))
+    .max(20)
+    .optional(),
 });
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -43,6 +57,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       getTenant(tenantId),
     ]);
     if (!event) return;
+    // Generous for a host adding a whole guest list; tight for anonymous sign-ups.
+    if (
+      !(await rateLimit(req, res, {
+        action: "rsvp",
+        limit: userId ? 60 : 8,
+        windowSeconds: 3600,
+        userId,
+      }))
+    ) {
+      return;
+    }
 
     // A host adding a guest by name: never tied to the host's own account, and
     // not subject to the event's sign-in or one-RSVP-per-person rules.
@@ -93,31 +118,76 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
     }
 
-    const guest = await addGuest(tenantId, eventId, {
-      userId: userId ?? undefined,
+    const rsvp = {
       displayName: result.data.displayName,
       additionalGuests: result.data.additionalGuests,
-    });
+    };
+    // Not signed in: stamp the RSVP with this browser's token so the guest
+    // can come back and change or cancel it.
+    const guest = userId
+      ? await addGuestOnce(tenantId, eventId, userId, rsvp)
+      : await addGuest(tenantId, eventId, {
+          ...rsvp,
+          editToken: ensureGuestToken(req, res, eventId),
+        });
+    if (!guest) {
+      // Lost a race with the same user's other request (double tap).
+      return res.status(409).json({ message: "You've already RSVP'd to this event" });
+    }
 
     return res.status(201).json(guest);
   }
 
-  if (req.method === "DELETE") {
-    if (!userId) return res.status(401).json({ message: "Not signed in" });
+  // Change a name or the number of plus-ones: a host, or whoever the RSVP
+  // belongs to (their account, or the browser that made it).
+  if (req.method === "PATCH") {
+    const result = UpdateRSVPSchema.safeParse(req.body);
+    if (!result.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: result.error.flatten().fieldErrors,
+      });
+    }
+    const event = await getEvent(tenantId, eventId);
+    if (!event) return res.status(404).json({ message: "Event not found" });
 
-    const { guestId } = req.body as { guestId: string };
-    if (!guestId) return res.status(400).json({ message: "guestId required" });
+    const { guestId, ...changes } = result.data;
+    const allowed =
+      canEditEvent(event, session) ||
+      (await guestOwnedBy(
+        tenantId,
+        eventId,
+        guestId,
+        userId,
+        readGuestToken(req.cookies, eventId)
+      ));
+    if (!allowed) return res.status(404).json({ message: "RSVP not found" });
+
+    const updated = await updateGuest(tenantId, eventId, guestId, changes);
+    if (!updated) return res.status(404).json({ message: "RSVP not found" });
+    return res.status(200).json(updated);
+  }
+
+  if (req.method === "DELETE") {
+    const guestToken = readGuestToken(req.cookies, eventId);
+    if (!userId && !guestToken) return res.status(401).json({ message: "Not signed in" });
+
+    const guestId = (req.body as { guestId?: unknown } | undefined)?.guestId;
+    if (typeof guestId !== "string" || !guestId)
+      return res.status(400).json({ message: "guestId required" });
 
     const event = await getEvent(tenantId, eventId);
     if (!event) return res.status(404).json({ message: "Event not found" });
 
     const isEditor = canEditEvent(event, session);
 
-    const deleted = await deleteGuest(tenantId, eventId, guestId, isEditor ? undefined : userId);
+    const allowed =
+      isEditor || (await guestOwnedBy(tenantId, eventId, guestId, userId, guestToken));
+    const deleted = allowed && (await deleteGuest(tenantId, eventId, guestId));
     if (!deleted) return res.status(404).json({ message: "RSVP not found" });
     return res.status(200).json({ success: true });
   }
 
-  res.setHeader("Allow", ["GET", "POST", "DELETE"]);
+  res.setHeader("Allow", ["GET", "POST", "PATCH", "DELETE"]);
   return res.status(405).json({ message: `Method ${req.method} not allowed` });
 }

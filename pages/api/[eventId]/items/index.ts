@@ -4,6 +4,8 @@ import { getServerSession } from "next-auth/next";
 import { requireEventEditor } from "../../../../src/lib/auth";
 import { getItems, addItem, getUser } from "../../../../src/lib/db";
 import { requireEventAccess } from "../../../../src/lib/eventAccess";
+import { ensureGuestToken } from "../../../../src/lib/guestToken";
+import { rateLimit } from "../../../../src/lib/rateLimit";
 import { getSiteConfig, CreateItemSchema } from "../../../../src/models";
 import { authOptions } from "../../auth/[...nextauth]";
 
@@ -22,6 +24,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method === "POST") {
     const event = await requireEventAccess(req, res, tenantId, eventId);
     if (!event) return;
+    if (!(await rateLimit(req, res, { action: "item", limit: 30, windowSeconds: 600, userId }))) {
+      return;
+    }
 
     const result = CreateItemSchema.safeParse(req.body);
     if (!result.success) {
@@ -52,6 +57,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ...result.data,
       userId: userId ?? undefined,
       guestName,
+      // Not signed in: lets this browser edit or remove the item later.
+      editToken: userId ? undefined : ensureGuestToken(req, res, eventId),
     });
 
     return res.status(201).json(item);

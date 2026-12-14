@@ -19,6 +19,7 @@ import EventLocked from "../../../src/components/detail/EventLocked";
 import FoodSection from "../../../src/components/detail/FoodSection";
 import { GuestList, RSVPBar } from "../../../src/components/detail/GuestList";
 import HostRecsWishlist from "../../../src/components/detail/HostRecsWishlist";
+import HostUpdates from "../../../src/components/detail/HostUpdates";
 import PhotoAlbum from "../../../src/components/detail/PhotoAlbum";
 import ShareButton from "../../../src/components/detail/ShareButton";
 import EnvelopeOverlay from "../../../src/components/events/EnvelopeOverlay";
@@ -35,8 +36,11 @@ import {
   getPhotos,
   getDatePoll,
   getDatePollVotes,
+  findOwnGuest,
+  getOwnItemIds,
 } from "../../../src/lib/db";
 import { hasEventAccess } from "../../../src/lib/eventAccess";
+import { readGuestToken } from "../../../src/lib/guestToken";
 import { inviteCodeMatches, inviteCookies, inviteCookieName } from "../../../src/lib/invite";
 import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
@@ -90,6 +94,8 @@ type EventDetailPageProps =
       dietaryAlerts: string[];
       datePoll: SerializedDatePoll | null;
       datePollVotes: SerializedDatePollVote[];
+      myGuest: SerializedGuest | null;
+      myItemIds: string[];
     };
 
 type UnlockedEventProps = Extract<EventDetailPageProps, { isLocked: false }>;
@@ -111,7 +117,9 @@ export default function EventDetailPage(props: EventDetailPageProps) {
       </>
     );
   }
-  return <EventDetail {...props} />;
+  // Keyed on the event so client-side navigation between events starts from
+  // fresh state instead of reusing the previous event's guests and items.
+  return <EventDetail key={props.event.id} {...props} />;
 }
 
 function EventDetail(props: UnlockedEventProps) {
@@ -127,11 +135,22 @@ function EventDetail(props: UnlockedEventProps) {
     dietaryAlerts,
     datePoll,
     datePollVotes,
+    myGuest: initialMyGuest,
+    myItemIds: initialMyItemIds,
   } = props;
   const [items, setItems] = useState<SerializedItem[]>(initialItems);
   const [guests, setGuests] = useState<SerializedGuest[]>(initialGuests);
+  const [myGuest, setMyGuest] = useState<SerializedGuest | null>(initialMyGuest);
+  const [myItemIds, setMyItemIds] = useState<string[]>(initialMyItemIds);
+  // Host announcements live apart from the regular comment list.
+  const [announcements, setAnnouncements] = useState<SerializedComment[]>(
+    initialComments.filter((c) => c.kind === "announcement")
+  );
+  const regularComments = initialComments.filter((c) => c.kind !== "announcement");
   const [inviteVisible, setInviteVisible] = useState(showInvite);
   const [total, setTotal] = useState(guestCount);
+  // The name this visitor RSVP'd with, so items they add are attributed to it.
+  const [rsvpName, setRsvpName] = useState<string | undefined>(undefined);
   const { data: session } = useSession();
   const sessionUserId = ((session as any)?.userId as string | undefined) ?? null;
   const isEditor = canEditEvent(event, session);
@@ -158,6 +177,23 @@ function EventDetail(props: UnlockedEventProps) {
   function handleRSVP(guest: SerializedGuest) {
     setGuests((prev) => [...prev, guest]);
     setTotal((prev) => prev + guest.totalCount);
+    setRsvpName(guest.displayName);
+    setMyGuest(guest);
+  }
+
+  function handleRsvpUpdated(updated: SerializedGuest) {
+    const previous = guests.find((g) => g._id === updated._id) ?? myGuest;
+    setGuests((prev) => prev.map((g) => (g._id === updated._id ? updated : g)));
+    setTotal((prev) => prev - (previous?.totalCount ?? 0) + updated.totalCount);
+    setMyGuest(updated);
+    setRsvpName(updated.displayName);
+  }
+
+  function handleRsvpCancelled(guestId: string) {
+    const removed = guests.find((g) => g._id === guestId) ?? myGuest;
+    setGuests((prev) => prev.filter((g) => g._id !== guestId));
+    setTotal((prev) => Math.max(0, prev - (removed?.totalCount ?? 0)));
+    setMyGuest(null);
   }
 
   return (
@@ -355,6 +391,14 @@ function EventDetail(props: UnlockedEventProps) {
 
         {event.flyer && <EventFlyer src={event.flyer} title={event.title} />}
 
+        <HostUpdates
+          announcements={announcements}
+          canPost={isEditor}
+          eventId={event.id}
+          onDeleted={(id) => setAnnouncements((prev) => prev.filter((c) => c._id !== id))}
+          onPosted={(comment) => setAnnouncements((prev) => [...prev, comment])}
+        />
+
         {isPolling && datePoll && (
           <DatePollSection
             allowAnonymous={allowAnonymous}
@@ -374,8 +418,11 @@ function EventDetail(props: UnlockedEventProps) {
             eventDate={shortDate}
             eventId={event.id}
             eventTitle={event.title}
+            myGuest={myGuest}
             totalCount={total}
+            onCancelled={handleRsvpCancelled}
             onRSVP={handleRSVP}
+            onUpdated={handleRsvpUpdated}
           />
         )}
 
@@ -414,8 +461,18 @@ function EventDetail(props: UnlockedEventProps) {
                   <FoodSection
                     category={cat}
                     eventId={event.id}
+                    guestName={rsvpName}
+                    isEditor={isEditor}
                     items={items}
-                    onItemAdded={(item) => setItems((prev) => [...prev, item])}
+                    myItemIds={myItemIds}
+                    onItemAdded={(item) => {
+                      setItems((prev) => [...prev, item]);
+                      setMyItemIds((prev) => [...prev, item._id]);
+                    }}
+                    onItemRemoved={(id) => setItems((prev) => prev.filter((i) => i._id !== id))}
+                    onItemUpdated={(item) =>
+                      setItems((prev) => prev.map((i) => (i._id === item._id ? item : i)))
+                    }
                   />
                 </Grid>
               ))}
@@ -475,7 +532,11 @@ function EventDetail(props: UnlockedEventProps) {
 
         <Divider sx={{ my: 4 }} />
         <SectionTitle>Comments</SectionTitle>
-        <CommentSection eventId={event.id} initialComments={initialComments} />
+        <CommentSection
+          canModerate={isEditor}
+          eventId={event.id}
+          initialComments={regularComments}
+        />
       </Box>
     </>
   );
@@ -597,6 +658,9 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
   }
 
   // ── Full data fetch for unlocked events ───────────────────────────────────
+  const session = await getServerSession(req, res, authOptions);
+  const viewerId = ((session as any)?.userId as string | undefined) ?? undefined;
+  const editToken = readGuestToken(req.cookies, eventId);
   const [
     initialItems,
     initialGuests,
@@ -605,6 +669,8 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     guestCount,
     tenant,
     dietaryAlerts,
+    myGuest,
+    myItemIds,
   ] = await Promise.all([
     getItems(site.tenantId, eventId),
     getGuests(site.tenantId, eventId),
@@ -613,6 +679,8 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     getGuestCount(site.tenantId, eventId),
     getTenant(site.tenantId),
     event.isGuestOnly ? Promise.resolve([]) : getDietaryAlerts(site.tenantId, eventId),
+    findOwnGuest(site.tenantId, eventId, viewerId, editToken),
+    getOwnItemIds(site.tenantId, eventId, viewerId, editToken),
   ]);
 
   const isPolling = event.dateStatus === "polling";
@@ -638,6 +706,8 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
       dietaryAlerts,
       datePoll,
       datePollVotes,
+      myGuest: myGuest ?? null,
+      myItemIds,
     },
   };
 };

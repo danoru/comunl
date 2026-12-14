@@ -14,6 +14,9 @@ export const CommentSchema = z.object({
     .optional(),
   displayName: z.string().min(1),
   body: z.string().min(1, "Comment can't be empty").max(1000),
+  // "announcement": an update from a host, pinned above the comments and sent
+  // to guests as a notification.
+  kind: z.enum(["comment", "announcement"]).default("comment"),
   createdAt: z.coerce.date().default(() => new Date()),
 });
 

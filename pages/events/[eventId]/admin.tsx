@@ -27,6 +27,7 @@ import { useRouter } from "next/router";
 import { useSession } from "next-auth/react";
 import React from "react";
 
+import ConfirmDialog from "../../../src/components/ConfirmDialog";
 import CoHostPicker, { type HostUser } from "../../../src/components/events/CoHostPicker";
 import { apiErrorMessage, useToast } from "../../../src/components/Toast";
 import { adminGuard, getSession } from "../../../src/lib/auth";
@@ -56,6 +57,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [image, setImage] = React.useState(event.image ?? "");
   const [isFeatured, setIsFeatured] = React.useState(event.isFeatured);
   const [isGuestOnly, setIsGuestOnly] = React.useState(event.isGuestOnly);
+  const [isPrivate, setIsPrivate] = React.useState(event.isPrivate);
   const { data: session } = useSession();
   const currentUserId = (session as any)?.userId as string | undefined;
   const isAdmin = (session as any)?.isAdmin ?? false;
@@ -79,10 +81,27 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [newRec, setNewRec] = React.useState("");
   const [addingRec, setAddingRec] = React.useState(false);
 
+  // A guest or item the host tapped remove on, waiting for confirmation.
+  const [pendingRemoval, setPendingRemoval] = React.useState<
+    { kind: "guest"; guest: SerializedGuest } | { kind: "item"; item: SerializedItem } | null
+  >(null);
+  const [removing, setRemoving] = React.useState(false);
+
+  // The guest whose name / plus-ones the host is editing.
+  const [editingGuest, setEditingGuest] = React.useState<SerializedGuest | null>(null);
+  const [editName, setEditName] = React.useState("");
+  const [editPlus, setEditPlus] = React.useState(0);
+  const [savingGuest, setSavingGuest] = React.useState(false);
+
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [deleteConfirm, setDeleteConfirm] = React.useState("");
   const [deleting, setDeleting] = React.useState(false);
   const [inviteCode, setInviteCode] = React.useState(event.inviteCode);
+  // The code is generated server-side when an event becomes private; pick it up
+  // when the page data is reloaded after a save.
+  React.useEffect(() => {
+    setInviteCode(event.inviteCode);
+  }, [event.inviteCode]);
   const [resetOpen, setResetOpen] = React.useState(false);
   const [resetting, setResetting] = React.useState(false);
   const [eventUrl, setEventUrl] = React.useState("");
@@ -129,6 +148,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           image: image.trim() || flyer.trim(),
           isFeatured,
           isGuestOnly,
+          isPrivate,
           ...(canManageHosts && hostsLoaded
             ? { hosts: [...hosts.map((h) => h.userId), ...unresolvedHostIds] }
             : {}),
@@ -141,6 +161,9 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
       }
 
       toast.success("Changes saved");
+      // The invite link / code section reads isPrivate and inviteCode from the
+      // page props, so reload them when privacy changed.
+      if (isPrivate !== event.isPrivate) router.replace(router.asPath);
     } catch {
       toast.error("Couldn't save your changes. Try again.");
     } finally {
@@ -150,7 +173,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
 
   async function handleAddRec() {
     const trimmed = newRec.trim();
-    if (!trimmed) return;
+    if (!trimmed || addingRec) return;
     setAddingRec(true);
 
     try {
@@ -174,6 +197,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   }
 
   async function handleRemoveItem(itemId: string) {
+    setRemoving(true);
     try {
       const res = await fetch(`/api/${event.id}/items/${itemId}`, { method: "DELETE" });
       if (!res.ok) {
@@ -181,8 +205,12 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         return;
       }
       setItems((prev) => prev.filter((i) => i._id !== itemId));
+      toast.success("Item removed");
     } catch {
       toast.error("Couldn't remove that item. Try again.");
+    } finally {
+      setRemoving(false);
+      setPendingRemoval(null);
     }
   }
 
@@ -208,6 +236,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
       setGuests((prev) => [...prev, guest]);
       setNewGuest("");
       setNewGuestPlus(0);
+      toast.success(`Added ${name}`);
     } catch {
       toast.error("Couldn't add that guest. Try again.");
     } finally {
@@ -215,7 +244,48 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
     }
   }
 
+  function openGuestEditor(guest: SerializedGuest) {
+    setEditingGuest(guest);
+    setEditName(guest.displayName);
+    setEditPlus(guest.additionalGuests?.length ?? 0);
+  }
+
+  async function handleSaveGuest() {
+    if (!editingGuest || savingGuest) return;
+    const name = editName.trim();
+    if (!name) return;
+    const existing = editingGuest.additionalGuests ?? [];
+    setSavingGuest(true);
+    try {
+      const res = await fetch(`/api/${event.id}/rsvp`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guestId: editingGuest._id,
+          displayName: name,
+          // Keep existing plus-one names; extra slots are added or dropped at the end.
+          additionalGuests: Array.from({ length: editPlus }, (_, i) => ({
+            name: existing[i]?.name,
+          })),
+        }),
+      });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't update that guest. Try again."));
+        return;
+      }
+      const updated: SerializedGuest = await res.json();
+      setGuests((prev) => prev.map((g) => (g._id === updated._id ? updated : g)));
+      setEditingGuest(null);
+      toast.success("Guest updated");
+    } catch {
+      toast.error("Couldn't update that guest. Try again.");
+    } finally {
+      setSavingGuest(false);
+    }
+  }
+
   async function handleRemoveGuest(guestId: string) {
+    setRemoving(true);
     try {
       const res = await fetch(`/api/${event.id}/rsvp`, {
         method: "DELETE",
@@ -227,8 +297,12 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         return;
       }
       setGuests((prev) => prev.filter((g) => g._id !== guestId));
+      toast.success("Guest removed");
     } catch {
       toast.error("Couldn't remove that guest. Try again.");
+    } finally {
+      setRemoving(false);
+      setPendingRemoval(null);
     }
   }
 
@@ -498,6 +572,36 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             }
             sx={{ py: 1 }}
           />
+          <Divider />
+          <FormControlLabel
+            control={
+              <Switch
+                checked={isPrivate}
+                sx={{
+                  "& .MuiSwitch-switchBase.Mui-checked": {
+                    color: tokens.orange,
+                  },
+                  "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": {
+                    backgroundColor: tokens.orange,
+                  },
+                }}
+                onChange={(e) => setIsPrivate(e.target.checked)}
+              />
+            }
+            label={
+              <Box>
+                <Typography sx={{ fontSize: "0.9375rem", fontWeight: 500 }}>
+                  Private event
+                </Typography>
+                <Typography variant="caption">
+                  {isPrivate
+                    ? "Hidden from the events list. People need the invite link or code to see it. Guests who RSVP'd while signed in keep access; anyone else will need the link."
+                    : "Anyone with the link can view this event."}
+                </Typography>
+              </Box>
+            }
+            sx={{ py: 1 }}
+          />
         </Box>
 
         <Button
@@ -562,7 +666,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
                   border: `1.5px solid ${claimed ? "rgba(6, 214, 160, 0.35)" : tokens.border}`,
                   fontWeight: 500,
                 }}
-                onDelete={() => handleRemoveItem(rec._id)}
+                onDelete={() => setPendingRemoval({ kind: "item", item: rec })}
               />
             );
           })}
@@ -660,7 +764,8 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
                 border: `1.5px solid ${tokens.border}`,
                 fontWeight: 500,
               }}
-              onDelete={() => handleRemoveGuest(guest._id)}
+              onClick={() => openGuestEditor(guest)}
+              onDelete={() => setPendingRemoval({ kind: "guest", guest })}
             />
           ))}
         </Box>
@@ -692,7 +797,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
                       border: `1.5px solid ${tokens.border}`,
                       fontWeight: 500,
                     }}
-                    onDelete={() => handleRemoveItem(item._id)}
+                    onDelete={() => setPendingRemoval({ kind: "item", item })}
                   />
                 ))}
               </Box>
@@ -727,6 +832,77 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           </Button>
         </Box>
       </Box>
+
+      <ConfirmDialog
+        destructive
+        body={
+          pendingRemoval?.kind === "guest"
+            ? "They'll be taken off the guest list and the headcount."
+            : pendingRemoval?.item.itemType === "host-rec"
+              ? "Guests will no longer see it on the event page."
+              : "It will be taken off the event's food list."
+        }
+        busy={removing}
+        confirmLabel="Remove"
+        open={pendingRemoval !== null}
+        title={removalTitle(pendingRemoval)}
+        onCancel={() => setPendingRemoval(null)}
+        onConfirm={() => {
+          if (pendingRemoval?.kind === "guest") handleRemoveGuest(pendingRemoval.guest._id);
+          else if (pendingRemoval) handleRemoveItem(pendingRemoval.item._id);
+        }}
+      />
+
+      <Dialog
+        fullWidth
+        maxWidth="xs"
+        open={editingGuest !== null}
+        onClose={savingGuest ? undefined : () => setEditingGuest(null)}
+      >
+        <DialogTitle>Edit guest</DialogTitle>
+        <DialogContent>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 1 }}>
+            <TextField
+              autoFocus
+              fullWidth
+              disabled={savingGuest}
+              label="Guest name"
+              slotProps={{ htmlInput: { maxLength: 100 } }}
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleSaveGuest();
+                }
+              }}
+            />
+            <TextField
+              fullWidth
+              disabled={savingGuest}
+              label="Plus-ones"
+              slotProps={{ htmlInput: { min: 0, max: 20, inputMode: "numeric" } }}
+              type="number"
+              value={editPlus}
+              onChange={(e) =>
+                setEditPlus(Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))))
+              }
+            />
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button disabled={savingGuest} onClick={() => setEditingGuest(null)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={savingGuest || !editName.trim()}
+            variant="contained"
+            onClick={handleSaveGuest}
+          >
+            {savingGuest ? "Saving…" : "Save"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog
         open={deleteOpen}
@@ -797,6 +973,15 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   );
 }
 
+function removalTitle(
+  pending: { kind: "guest"; guest: SerializedGuest } | { kind: "item"; item: SerializedItem } | null
+): string {
+  if (!pending) return "";
+  if (pending.kind === "item") return `Remove "${pending.item.item}"?`;
+  const { displayName, totalCount } = pending.guest;
+  return `Remove ${displayName}${totalCount > 1 ? ` +${totalCount - 1}` : ""} from the guest list?`;
+}
+
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <Typography
@@ -826,6 +1011,7 @@ function CopyableField({
   mono?: boolean;
   helperText?: string;
 }) {
+  const toast = useToast();
   const [copied, setCopied] = React.useState(false);
 
   async function copy() {
@@ -835,7 +1021,8 @@ function CopyableField({
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Clipboard API can fail in insecure contexts; silently ignore.
+      // The Clipboard API can fail in insecure contexts.
+      toast.error("Couldn't copy. Select the text and copy it instead.");
     }
   }
 

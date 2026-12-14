@@ -1,14 +1,56 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { getServerSession } from "next-auth/next";
+import { z } from "zod";
 
-import { requireApiSession, requireEventEditor } from "../../../../src/lib/auth";
-import { deleteItem, getEvent, getItem, getUser, updateItem } from "../../../../src/lib/db";
+import { requireApiSession } from "../../../../src/lib/auth";
+import {
+  deleteItem,
+  getEvent,
+  getItem,
+  getUser,
+  itemOwnedBy,
+  updateItem,
+} from "../../../../src/lib/db";
 import { requireEventAccess } from "../../../../src/lib/eventAccess";
+import { readGuestToken } from "../../../../src/lib/guestToken";
 import { canEditEvent } from "../../../../src/lib/permissions";
 import { getSiteConfig } from "../../../../src/models";
+import { authOptions } from "../../auth/[...nextauth]";
+
+const EditItemSchema = z.object({
+  action: z.literal("edit"),
+  item: z.string().trim().min(1, "Item name is required").max(120),
+});
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { eventId, itemId } = req.query as { eventId: string; itemId: string };
   const { tenantId } = getSiteConfig();
+
+  // Rename something you're bringing: a host, or whoever added it (their
+  // account, or the browser that added it). No sign-in required for the latter.
+  if (req.method === "PATCH" && (req.body as { action?: string })?.action === "edit") {
+    const parsed = EditItemSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const event = await getEvent(tenantId, eventId);
+    if (!event) return res.status(404).json({ message: "Event not found" });
+
+    const session = await getServerSession(req, res, authOptions);
+    const userId = (session as any)?.userId as string | undefined;
+    const allowed =
+      canEditEvent(event, session) ||
+      (await itemOwnedBy(tenantId, eventId, itemId, userId, readGuestToken(req.cookies, eventId)));
+    if (!allowed) return res.status(404).json({ message: "Item not found" });
+
+    await updateItem(tenantId, eventId, itemId, { item: parsed.data.item });
+    const refreshed = await getItem(tenantId, eventId, itemId);
+    if (!refreshed) return res.status(404).json({ message: "Item not found" });
+    return res.status(200).json(refreshed);
+  }
 
   if (req.method === "PATCH") {
     const auth = await requireApiSession(req, res);
@@ -28,11 +70,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(409).json({ message: "Already claimed" });
       }
       const user = await getUser(auth.userId);
-      const updated = await updateItem(tenantId, eventId, itemId, {
-        userId: auth.userId,
-        guestName: user?.name ?? "Guest",
-      });
-      if (!updated) return res.status(500).json({ message: "Update failed" });
+      const updated = await updateItem(
+        tenantId,
+        eventId,
+        itemId,
+        { userId: auth.userId, guestName: user?.name ?? "Guest" },
+        [],
+        // Only if nobody claimed it in the meantime.
+        { userId: null }
+      );
+      if (!updated) return res.status(409).json({ message: "Already claimed" });
       const refreshed = await getItem(tenantId, eventId, itemId);
       return res.status(200).json(refreshed);
     }
@@ -58,8 +105,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const event = await getEvent(tenantId, eventId);
     if (!event) return res.status(404).json({ message: "Event not found" });
 
-    const auth = await requireEventEditor(req, res, event);
-    if (!auth) return;
+    // Hosts can remove anything; guests can remove what they added themselves.
+    const session = await getServerSession(req, res, authOptions);
+    const userId = (session as any)?.userId as string | undefined;
+    const guestToken = readGuestToken(req.cookies, eventId);
+    const allowed =
+      canEditEvent(event, session) ||
+      (await itemOwnedBy(tenantId, eventId, itemId, userId, guestToken));
+    if (!allowed) {
+      return res
+        .status(userId || guestToken ? 403 : 401)
+        .json({ message: "Not authorized to remove this item" });
+    }
 
     const deleted = await deleteItem(tenantId, eventId, itemId);
     if (!deleted) return res.status(404).json({ message: "Item not found" });

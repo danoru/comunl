@@ -126,6 +126,29 @@ export async function notifyDateLocked(
   );
 }
 
+// A host posted an update: tell every signed-in guest.
+export async function notifyEventUpdate(
+  tenantId: string,
+  event: SerializedEvent,
+  guestUserIds: string[],
+  actor: Actor,
+  body: string
+): Promise<void> {
+  const recipients = [...new Set(guestUserIds)].filter((id) => id !== actor.userId);
+  const excerpt = body.length > 140 ? `${body.slice(0, 139)}…` : body;
+  await fanOut(
+    tenantId,
+    recipients.map((userId) => ({
+      userId,
+      type: "event_update" as const,
+      actorName: actor.name,
+      actorImage: actor.image,
+      subject: { kind: "event" as const, id: event.id },
+      message: `Update on "${event.title.slice(0, 80)}": ${excerpt}`,
+    }))
+  );
+}
+
 export async function notifyNewFollower(
   tenantId: string,
   followeeUserId: string,

@@ -14,6 +14,7 @@ import React, { useState } from "react";
 
 import type { SerializedComment } from "../../models";
 import { tokens } from "../../styles/theme";
+import ConfirmDialog from "../ConfirmDialog";
 import { apiErrorMessage, useToast } from "../Toast";
 
 dayjs.extend(relativeTime);
@@ -24,9 +25,15 @@ const PIP_COLORS = [tokens.orange, tokens.pink, tokens.green, "#6C63FF", tokens.
 interface CommentSectionProps {
   eventId: string;
   initialComments: SerializedComment[];
+  // Hosts and admins of the event can delete anyone's comment.
+  canModerate?: boolean;
 }
 
-export default function CommentSection({ eventId, initialComments }: CommentSectionProps) {
+export default function CommentSection({
+  eventId,
+  initialComments,
+  canModerate = false,
+}: CommentSectionProps) {
   const { data: session } = useSession();
   const toast = useToast();
   const userId = (session as any)?.userId as string | undefined;
@@ -41,11 +48,14 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
   const [showImage, setShowImage] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const displayName = userId ? userName : anonName;
   const imageValid = !imageUrl || IMGUR_RE.test(imageUrl);
 
   async function handleSubmit() {
+    if (submitting) return;
     if (!body.trim()) {
       setError("Comment can't be empty.");
       return;
@@ -91,6 +101,7 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
   }
 
   async function handleDelete(commentId: string) {
+    setDeleting(true);
     try {
       const res = await fetch(`/api/${eventId}/comments`, {
         method: "DELETE",
@@ -102,8 +113,11 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
         return;
       }
       setComments((prev) => prev.filter((c) => c._id !== commentId));
+      setPendingDelete(null);
     } catch {
       toast.error("Couldn't delete that comment. Try again.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -125,7 +139,7 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mb: 3 }}>
           {comments.map((comment, i) => {
-            const canDelete = isAdmin || comment.userId === userId;
+            const canDelete = isAdmin || canModerate || comment.userId === userId;
             return (
               <Box key={comment._id} sx={{ display: "flex", gap: 1.5 }}>
                 {/* Avatar */}
@@ -159,6 +173,7 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
                     </Typography>
                     {canDelete && (
                       <IconButton
+                        aria-label="Delete comment"
                         size="small"
                         sx={{
                           ml: "auto",
@@ -166,7 +181,7 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
                           color: tokens.mutedLight,
                           "&:hover": { color: "error.main" },
                         }}
-                        onClick={() => handleDelete(comment._id)}
+                        onClick={() => setPendingDelete(comment._id)}
                       >
                         <DeleteOutlineRoundedIcon sx={{ fontSize: 16 }} />
                       </IconButton>
@@ -271,6 +286,7 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
           }}
         >
           <IconButton
+            aria-label="Add photo"
             size="small"
             sx={{ color: showImage ? tokens.orange : tokens.muted }}
             title="Add photo"
@@ -290,6 +306,15 @@ export default function CommentSection({ eventId, initialComments }: CommentSect
           </Button>
         </Box>
       </Box>
+      <ConfirmDialog
+        destructive
+        busy={deleting}
+        confirmLabel="Delete"
+        open={pendingDelete !== null}
+        title="Delete this comment?"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => pendingDelete && handleDelete(pendingDelete)}
+      />
     </Box>
   );
 }
