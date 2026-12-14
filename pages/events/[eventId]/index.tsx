@@ -14,6 +14,7 @@ import React, { useState } from "react";
 
 import CommentSection from "../../../src/components/detail/CommentSection";
 import DatePollSection from "../../../src/components/detail/DatePollSection";
+import EventFlyer from "../../../src/components/detail/EventFlyer";
 import EventLocked from "../../../src/components/detail/EventLocked";
 import FoodSection from "../../../src/components/detail/FoodSection";
 import { GuestList, RSVPBar } from "../../../src/components/detail/GuestList";
@@ -351,6 +352,8 @@ function EventDetail(props: UnlockedEventProps) {
             </Typography>
           </Box>
         )}
+
+        {event.flyer && <EventFlyer src={event.flyer} title={event.title} />}
 
         {isPolling && datePoll && (
           <DatePollSection
