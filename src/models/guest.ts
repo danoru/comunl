@@ -11,6 +11,9 @@ export const GuestSchema = z.object({
   displayName: z.string().min(1, "Name is required"),
   additionalGuests: z.array(AdditionalGuestSchema).default([]),
   totalCount: z.number().int().min(1).default(1),
+  // True when a host added this guest on their behalf (someone who is coming
+  // but doesn't use the site), rather than the guest RSVPing themselves.
+  addedByHost: z.boolean().optional(),
   // optional() means the inferred Guest type won't require callers to
   // provide createdAt — Zod fills it via .default() at parse time.
   createdAt: z.coerce

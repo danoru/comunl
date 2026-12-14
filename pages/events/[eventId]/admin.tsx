@@ -72,6 +72,10 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [unresolvedHostIds, setUnresolvedHostIds] = React.useState<string[]>([]);
   const [items, setItems] = React.useState<SerializedItem[]>(initialItems);
   const [guests, setGuests] = React.useState<SerializedGuest[]>(initialGuests);
+  const [newGuest, setNewGuest] = React.useState("");
+  const [newGuestPlus, setNewGuestPlus] = React.useState(0);
+  const [addingGuest, setAddingGuest] = React.useState(false);
+  const headcount = guests.reduce((sum, g) => sum + (g.totalCount ?? 1), 0);
   const [newRec, setNewRec] = React.useState("");
   const [addingRec, setAddingRec] = React.useState(false);
 
@@ -177,7 +181,38 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         return;
       }
       setItems((prev) => prev.filter((i) => i._id !== itemId));
-    } catch {}
+    } catch {
+      toast.error("Couldn't remove that item. Try again.");
+    }
+  }
+
+  async function handleAddGuest() {
+    const name = newGuest.trim();
+    if (!name || addingGuest) return;
+    setAddingGuest(true);
+    try {
+      const res = await fetch(`/api/${event.id}/rsvp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: name,
+          additionalGuests: Array.from({ length: newGuestPlus }, () => ({})),
+          addedByHost: true,
+        }),
+      });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't add that guest. Try again."));
+        return;
+      }
+      const guest: SerializedGuest = await res.json();
+      setGuests((prev) => [...prev, guest]);
+      setNewGuest("");
+      setNewGuestPlus(0);
+    } catch {
+      toast.error("Couldn't add that guest. Try again.");
+    } finally {
+      setAddingGuest(false);
+    }
   }
 
   async function handleRemoveGuest(guestId: string) {
@@ -556,7 +591,55 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
 
         <Divider sx={{ my: 3 }} />
 
-        <SectionLabel>Guest List ({guests.length})</SectionLabel>
+        <SectionLabel>
+          Guest List ({headcount} {headcount === 1 ? "person" : "people"})
+        </SectionLabel>
+        <Typography
+          sx={{ color: tokens.muted, mt: -1, mb: 1.5, display: "block" }}
+          variant="caption"
+        >
+          Know someone&apos;s coming who won&apos;t RSVP here? Add them yourself so the headcount is
+          right.
+        </Typography>
+
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1.5, alignItems: "flex-start" }}>
+          <TextField
+            disabled={addingGuest}
+            label="Guest name"
+            size="small"
+            slotProps={{ htmlInput: { maxLength: 100 } }}
+            sx={{ flex: { xs: "1 1 100%", sm: "1 1 0" } }}
+            value={newGuest}
+            onChange={(e) => setNewGuest(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAddGuest();
+              }
+            }}
+          />
+          <TextField
+            disabled={addingGuest}
+            label="Plus-ones"
+            size="small"
+            slotProps={{ htmlInput: { min: 0, max: 20, inputMode: "numeric" } }}
+            sx={{ width: { xs: "auto", sm: 110 }, flex: { xs: "1 1 0", sm: "0 0 auto" } }}
+            type="number"
+            value={newGuestPlus}
+            onChange={(e) =>
+              setNewGuestPlus(Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))))
+            }
+          />
+          <Button
+            disabled={addingGuest || !newGuest.trim()}
+            startIcon={<AddRoundedIcon />}
+            sx={{ flexShrink: 0, height: 40 }}
+            variant="outlined"
+            onClick={handleAddGuest}
+          >
+            Add
+          </Button>
+        </Box>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 4 }}>
           {guests.length === 0 && (
@@ -567,7 +650,11 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           {guests.map((guest) => (
             <Chip
               key={guest._id}
-              label={guest.displayName}
+              label={
+                guest.totalCount > 1
+                  ? `${guest.displayName} +${guest.totalCount - 1}`
+                  : guest.displayName
+              }
               sx={{
                 background: "#fff",
                 border: `1.5px solid ${tokens.border}`,

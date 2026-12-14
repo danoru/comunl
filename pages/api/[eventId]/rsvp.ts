@@ -16,8 +16,13 @@ import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
 const CreateRSVPSchema = z.object({
-  displayName: z.string().min(1, "Name is required").max(100),
-  additionalGuests: z.array(z.object({ name: z.string().optional() })).default([]),
+  displayName: z.string().trim().min(1, "Name is required").max(100),
+  additionalGuests: z
+    .array(z.object({ name: z.string().max(100).optional() }))
+    .max(20)
+    .default([]),
+  // Hosts only: add someone who is coming but won't RSVP on the site themselves.
+  addedByHost: z.boolean().optional(),
 });
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -38,6 +43,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       getTenant(tenantId),
     ]);
     if (!event) return;
+
+    // A host adding a guest by name: never tied to the host's own account, and
+    // not subject to the event's sign-in or one-RSVP-per-person rules.
+    if (req.body?.addedByHost) {
+      if (!canEditEvent(event, session)) {
+        return res.status(403).json({ message: "Only hosts can add guests" });
+      }
+      const hostAdd = CreateRSVPSchema.safeParse(req.body);
+      if (!hostAdd.success) {
+        return res.status(400).json({
+          message: "Validation failed",
+          errors: hostAdd.error.flatten().fieldErrors,
+        });
+      }
+      const added = await addGuest(tenantId, eventId, {
+        displayName: hostAdd.data.displayName.trim(),
+        additionalGuests: hostAdd.data.additionalGuests,
+        addedByHost: true,
+      });
+      return res.status(201).json(added);
+    }
 
     const tenantDefault = tenant?.allowAnonymousGuests ?? true;
     const allowAnon = resolveAnonymousGuests(event, tenantDefault);
