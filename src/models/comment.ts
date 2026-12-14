@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const IMGUR_RE = /^https?:\/\/(i\.)?imgur\.com\/.+/i;
+import { isAllowedImageUrl } from "../lib/images";
 
 export const CommentSchema = z.object({
   tenantId: z.string(),
@@ -9,7 +9,7 @@ export const CommentSchema = z.object({
   userImage: z.string().nullable().optional(),
   imageUrl: z
     .string()
-    .refine((v) => !v || IMGUR_RE.test(v), "Must be an Imgur URL")
+    .refine((v) => !v || isAllowedImageUrl(v), "Must be an uploaded image or an Imgur URL")
     .nullable()
     .optional(),
   displayName: z.string().min(1),

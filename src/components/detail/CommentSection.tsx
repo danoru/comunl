@@ -12,14 +12,15 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
+import { IMAGE_URL_HINT, isAllowedImageUrl } from "../../lib/images";
 import type { SerializedComment } from "../../models";
 import { tokens } from "../../styles/theme";
 import ConfirmDialog from "../ConfirmDialog";
+import ImageUploadButton from "../ImageUploadButton";
 import { apiErrorMessage, useToast } from "../Toast";
 
 dayjs.extend(relativeTime);
 
-const IMGUR_RE = /^https?:\/\/(i\.)?imgur\.com\/.+/i;
 const PIP_COLORS = [tokens.orange, tokens.pink, tokens.green, "#6C63FF", tokens.yellow];
 
 interface CommentSectionProps {
@@ -52,7 +53,7 @@ export default function CommentSection({
   const [deleting, setDeleting] = useState(false);
 
   const displayName = userId ? userName : anonName;
-  const imageValid = !imageUrl || IMGUR_RE.test(imageUrl);
+  const imageValid = !imageUrl || isAllowedImageUrl(imageUrl);
 
   async function handleSubmit() {
     if (submitting) return;
@@ -65,7 +66,7 @@ export default function CommentSection({
       return;
     }
     if (!imageValid) {
-      setError("Image must be an Imgur URL.");
+      setError(`${IMAGE_URL_HINT}.`);
       return;
     }
 
@@ -245,16 +246,25 @@ export default function CommentSection({
 
         {/* Optional image URL */}
         <Collapse in={showImage}>
-          <TextField
-            fullWidth
-            error={!!imageUrl && !imageValid}
-            helperText={imageUrl && !imageValid ? "Must be an Imgur URL" : undefined}
-            placeholder="Imgur photo URL (optional) — e.g. https://i.imgur.com/abc.jpg"
-            size="small"
-            sx={{ mt: 1.5 }}
-            value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
-          />
+          <Box
+            sx={{ alignItems: "flex-start", display: "flex", flexWrap: "wrap", gap: 1, mt: 1.5 }}
+          >
+            <TextField
+              error={!!imageUrl && !imageValid}
+              helperText={imageUrl && !imageValid ? IMAGE_URL_HINT : undefined}
+              placeholder="Photo URL (optional) — upload, or paste an Imgur link"
+              size="small"
+              sx={{ flex: "1 1 200px" }}
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+            />
+            <ImageUploadButton
+              disabled={submitting}
+              label="Upload photo"
+              target={{ kind: "photo", eventId }}
+              onUploaded={setImageUrl}
+            />
+          </Box>
           {imageUrl && imageValid && (
             <Box
               alt="Preview"

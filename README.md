@@ -258,6 +258,10 @@ NEXT_PUBLIC_VAPID_PUBLIC_KEY=...
 VAPID_PRIVATE_KEY=...
 VAPID_SUBJECT=mailto:you@example.com
 
+# Optional: image uploads. Connect a Vercel Blob store to the project and this is
+# set for you; without it the upload buttons are hidden and Imgur links still work.
+BLOB_READ_WRITE_TOKEN=...
+
 # Optional: site details
 NEXT_PUBLIC_SITE_URL=https://comunl.app   # canonical URL for link previews
 NEXT_PUBLIC_OG_IMAGE=/og.png              # default preview image
@@ -339,9 +343,10 @@ tenant-scoped. The trade-off is hand-written serializers and no automatic popula
 them. Audiences are small (a rally's interested list, poll voters, hosts), so this beats running a
 queue. It would need to move to a background job if audiences grew to hundreds.
 
-**Photo links instead of uploads.** Comment photos are Imgur URLs, validated by pattern, rather than
-uploads to storage. That avoids storage costs and moderation infrastructure, but it adds friction
-for guests.
+**Small uploads, bounded storage.** Photos and flyers are shrunk in the browser (longest edge
+1600px, JPEG) before they are uploaded to Vercel Blob, the server re-checks the size and file type,
+and each event's album is capped. A pasted Imgur link still works, and is all there is when no Blob
+store is connected.
 
 ---
 

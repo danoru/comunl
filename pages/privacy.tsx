@@ -137,8 +137,9 @@ export default function PrivacyPage() {
             <li>Google, for signing in.</li>
             <li>Vercel, which hosts the site, and MongoDB Atlas, which stores the data.</li>
             <li>
-              Imgur, if you attach a photo or a host adds a flyer: those images are hosted by Imgur
-              under its own terms, and the site stores only the link.
+              Photos and flyers you upload are stored with Vercel. If you paste an Imgur link
+              instead, that image stays with Imgur under its own terms and only the link is stored
+              here.
             </li>
             <li>
               Your browser&apos;s push service (Google, Mozilla, Apple or Microsoft), if you turn on

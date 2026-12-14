@@ -19,8 +19,10 @@ import { useSession } from "next-auth/react";
 import React, { useState } from "react";
 
 import CoHostPicker, { type HostUser } from "../../src/components/events/CoHostPicker";
+import ImageUploadButton from "../../src/components/ImageUploadButton";
 import { apiErrorMessage, useToast } from "../../src/components/Toast";
 import { SITE_TIMEZONE, siteTime } from "../../src/lib/dates";
+import { IMAGE_URL_HINT, isAllowedImageUrl } from "../../src/lib/images";
 import { getSiteConfig } from "../../src/models";
 import { tokens } from "../../src/styles/theme";
 import { authOptions } from "../api/auth/[...nextauth]";
@@ -63,8 +65,6 @@ const EMPTY_FORM: FormState = {
 };
 
 const MAX_POLL_OPTIONS = 10;
-
-const IMGUR_RE = /^https?:\/\/(i\.)?imgur\.com\/.+/i;
 
 export default function NewEventPage() {
   const router = useRouter();
@@ -125,10 +125,8 @@ export default function NewEventPage() {
     } else if (!form.date || !form.date.isValid()) {
       e.date = "A valid date is required";
     }
-    if (form.flyer && !IMGUR_RE.test(form.flyer))
-      e.flyer = "Must be an Imgur URL (e.g. https://i.imgur.com/abc123.png)";
-    if (form.image && !IMGUR_RE.test(form.image))
-      e.image = "Must be an Imgur URL (e.g. https://i.imgur.com/abc123.png)";
+    if (form.flyer && !isAllowedImageUrl(form.flyer)) e.flyer = IMAGE_URL_HINT;
+    if (form.image && !isAllowedImageUrl(form.image)) e.image = IMAGE_URL_HINT;
 
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -211,7 +209,7 @@ export default function NewEventPage() {
     }
   }
 
-  const flyerPreviewUrl = IMGUR_RE.test(form.flyer) ? form.flyer : null;
+  const flyerPreviewUrl = isAllowedImageUrl(form.flyer) ? form.flyer : null;
 
   return (
     <>
@@ -364,17 +362,24 @@ export default function NewEventPage() {
 
           <SectionLabel>Flyer / Image</SectionLabel>
 
-          <TextField
-            fullWidth
-            error={!!errors.flyer}
-            helperText={
-              errors.flyer ?? "Upload your image to imgur.com, then paste the direct link here"
-            }
-            label="Flyer URL"
-            placeholder="https://i.imgur.com/abc123.png"
-            value={form.flyer}
-            onChange={(e) => set("flyer", e.target.value)}
-          />
+          <Box sx={{ alignItems: "flex-start", display: "flex", flexWrap: "wrap", gap: 1 }}>
+            <TextField
+              error={!!errors.flyer}
+              helperText={errors.flyer ?? IMAGE_URL_HINT}
+              label="Flyer URL"
+              placeholder="https://i.imgur.com/abc123.png"
+              sx={{ flex: "1 1 220px" }}
+              value={form.flyer}
+              onChange={(e) => set("flyer", e.target.value)}
+            />
+            <Box sx={{ pt: "8px" }}>
+              <ImageUploadButton
+                label="Upload flyer"
+                target={{ kind: "flyer" }}
+                onUploaded={(url) => set("flyer", url)}
+              />
+            </Box>
+          </Box>
 
           {flyerPreviewUrl && (
             <Box
