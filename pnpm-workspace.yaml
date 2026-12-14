@@ -1,4 +1,10 @@
-# pnpm refuses to finish an install until every dependency with an install
+# This is a single-package repo; the file exists only for the build-script
+# decisions below. pnpm 9 (which Vercel uses for this lockfile) refuses a
+# workspace file without a `packages` list, so the root is listed explicitly.
+packages:
+  - "."
+
+# pnpm 11 refuses to finish an install until every dependency with an install
 # script has an explicit decision. Neither of these needs its script here:
 # both ship prebuilt binaries as optional dependencies and the script is only a
 # from-source fallback. Flip one to true if its prebuilt binary is ever missing.
