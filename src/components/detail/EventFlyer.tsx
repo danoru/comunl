@@ -10,12 +10,16 @@ import { tokens } from "../../styles/theme";
 interface EventFlyerProps {
   src: string;
   title: string;
+  // Rendered as the top of a larger card: no frame or spacing of its own.
+  embedded?: boolean;
+  // The image couldn't be loaded, so the page can fall back to its no-flyer layout.
+  onFailed?: () => void;
 }
 
 // The whole flyer, uncropped. The page banner only shows a darkened slice of
 // it, and flyers often carry details (dress code, parking, what to bring) that
 // appear nowhere else. Tapping it opens the image full-screen.
-export default function EventFlyer({ src, title }: EventFlyerProps) {
+export default function EventFlyer({ src, title, embedded, onFailed }: EventFlyerProps) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -28,12 +32,16 @@ export default function EventFlyer({ src, title }: EventFlyerProps) {
         sx={{
           display: "block",
           width: "100%",
-          mb: 2.5,
-          borderRadius: "16px",
-          overflow: "hidden",
-          border: `1.5px solid ${tokens.border}`,
           background: tokens.creamDark,
-          boxShadow: "0 1px 4px rgba(26,31,58,0.06)",
+          ...(embedded
+            ? {}
+            : {
+                mb: 2.5,
+                borderRadius: "16px",
+                overflow: "hidden",
+                border: `1.5px solid ${tokens.border}`,
+                boxShadow: "0 1px 4px rgba(26,31,58,0.06)",
+              }),
         }}
         onClick={() => setOpen(true)}
       >
@@ -47,7 +55,10 @@ export default function EventFlyer({ src, title }: EventFlyerProps) {
             maxHeight: { xs: 460, sm: 560 },
             objectFit: "contain",
           }}
-          onError={() => setFailed(true)}
+          onError={() => {
+            setFailed(true);
+            onFailed?.();
+          }}
         />
         <Typography
           sx={{

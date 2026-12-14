@@ -148,6 +148,7 @@ function EventDetail(props: UnlockedEventProps) {
   );
   const regularComments = initialComments.filter((c) => c.kind !== "announcement");
   const [inviteVisible, setInviteVisible] = useState(showInvite);
+  const [flyerFailed, setFlyerFailed] = useState(false);
   const [total, setTotal] = useState(guestCount);
   // The name this visitor RSVP'd with, so items they add are attributed to it.
   const [rsvpName, setRsvpName] = useState<string | undefined>(undefined);
@@ -196,6 +197,60 @@ function EventDetail(props: UnlockedEventProps) {
     setMyGuest(null);
   }
 
+  // With a flyer the page leads with one card (flyer + facts + note) under a
+  // slim banner; without one it keeps the tall banner and separate boxes.
+  const hasFlyer = !!event.flyer && !flyerFailed;
+
+  const infoCells = (
+    <>
+      {isPolling ? (
+        <InfoCell accent icon="🗳️" label="Date" value="TBD — vote below" />
+      ) : (
+        <>
+          <InfoCell icon="📅" label="Date" value={humanDate} />
+          <InfoCell icon="🕔" label="Time" value={timeRange} />
+        </>
+      )}
+      <InfoCell
+        href={`https://maps.google.com/?q=${encodeURIComponent(event.location)}`}
+        icon="📍"
+        label="Location"
+        value={event.location.replace("--", " / ")}
+      />
+      {!isPast && !isPolling && (
+        <InfoCell
+          accent
+          icon="⏰"
+          label="Countdown"
+          value={daysAway <= 0 ? "Today!" : `${pluralDays(daysAway)} away`}
+        />
+      )}
+      {isPast && (
+        <InfoCell
+          icon="✅"
+          label="Status"
+          value={daysAway === 0 ? "Earlier today" : `${pluralDays(Math.abs(daysAway))} ago`}
+        />
+      )}
+      <Box sx={{ ml: "auto", alignSelf: "center" }}>
+        <ShareButton inviteCode={event.isPrivate ? event.inviteCode : null} title={event.title} />
+      </Box>
+    </>
+  );
+
+  const descriptionText = (
+    <Typography
+      sx={{
+        fontFamily: '"Playfair Display", serif',
+        fontStyle: "italic",
+        fontSize: "0.9375rem",
+        lineHeight: 1.7,
+      }}
+    >
+      {event.description}
+    </Typography>
+  );
+
   return (
     <>
       <Head>
@@ -216,7 +271,7 @@ function EventDetail(props: UnlockedEventProps) {
 
       <Box
         sx={{
-          height: { xs: 300, sm: 380 },
+          height: hasFlyer ? { xs: 200, sm: 240 } : { xs: 300, sm: 380 },
           position: "relative",
           display: "flex",
           alignItems: "flex-end",
@@ -224,22 +279,6 @@ function EventDetail(props: UnlockedEventProps) {
           background: `linear-gradient(135deg, ${tokens.navy} 0%, #2D1B4E 50%, ${tokens.orange} 100%)`,
         }}
       >
-        {event.flyer && (
-          <Box
-            alt={event.title}
-            component="img"
-            src={event.flyer}
-            sx={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              objectPosition: "center top",
-              opacity: 0.45,
-            }}
-          />
-        )}
         <Box
           aria-hidden
           sx={{
@@ -295,101 +334,97 @@ function EventDetail(props: UnlockedEventProps) {
           sx={{
             position: "relative",
             zIndex: 2,
-            p: { xs: "0 20px 24px", sm: "0 32px 32px" },
+            // Leave room for the invitation card that overlaps the banner.
+            p: hasFlyer
+              ? { xs: "0 20px 52px", sm: "0 32px 56px" }
+              : { xs: "0 20px 24px", sm: "0 32px 32px" },
           }}
         >
           <Typography
             sx={{
               fontSize: "clamp(28px, 7vw, 52px)",
               color: "#fff",
-              mb: 0.75,
+              mb: hasFlyer ? 0 : 0.75,
               lineHeight: 1,
             }}
             variant="h1"
           >
             {event.title}
           </Typography>
-          <Typography sx={{ color: "rgba(255,255,255,0.7)", fontSize: "0.9375rem" }}>
-            {event.location.replace("--", " / ")}
-          </Typography>
+          {!hasFlyer && (
+            <Typography sx={{ color: "rgba(255,255,255,0.7)", fontSize: "0.9375rem" }}>
+              {event.location.replace("--", " / ")}
+            </Typography>
+          )}
         </Box>
       </Box>
 
       <Box sx={{ maxWidth: 700, mx: "auto", px: { xs: 2.5, sm: 3 }, pb: 8 }}>
-        <Box
-          sx={{
-            background: "#fff",
-            borderRadius: "20px",
-            p: "16px 20px",
-            my: 2.5,
-            border: `1.5px solid ${tokens.border}`,
-            boxShadow: "0 1px 4px rgba(26,31,58,0.06)",
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "14px 32px",
-          }}
-        >
-          {isPolling ? (
-            <InfoCell accent icon="🗳️" label="Date" value="TBD — vote below" />
-          ) : (
-            <>
-              <InfoCell icon="📅" label="Date" value={humanDate} />
-              <InfoCell icon="🕔" label="Time" value={timeRange} />
-            </>
-          )}
-          <InfoCell
-            href={`https://maps.google.com/?q=${encodeURIComponent(event.location)}`}
-            icon="📍"
-            label="Location"
-            value={event.location.replace("--", " / ")}
-          />
-          {!isPast && !isPolling && (
-            <InfoCell
-              accent
-              icon="⏰"
-              label="Countdown"
-              value={daysAway <= 0 ? "Today!" : `${pluralDays(daysAway)} away`}
-            />
-          )}
-          {isPast && (
-            <InfoCell
-              icon="✅"
-              label="Status"
-              value={daysAway === 0 ? "Earlier today" : `${pluralDays(Math.abs(daysAway))} ago`}
-            />
-          )}
-          <Box sx={{ ml: "auto", alignSelf: "center" }}>
-            <ShareButton
-              inviteCode={event.isPrivate ? event.inviteCode : null}
-              title={event.title}
-            />
-          </Box>
-        </Box>
-
-        {event.description && (
+        {hasFlyer ? (
+          // One invitation card: the whole flyer, then the facts, then the
+          // host's note. It overlaps the slim banner so the page reads as a
+          // single piece rather than a banner plus separate boxes.
           <Box
             sx={{
-              background: tokens.creamDark,
-              borderRadius: "16px",
-              p: "14px 18px",
+              position: "relative",
+              zIndex: 3,
+              mt: "-36px",
               mb: 2.5,
+              background: "#fff",
+              borderRadius: "20px",
+              overflow: "hidden",
               border: `1.5px solid ${tokens.border}`,
+              boxShadow: "0 4px 18px rgba(26,31,58,0.12)",
             }}
           >
-            <Typography
+            <EventFlyer
+              embedded
+              src={event.flyer}
+              title={event.title}
+              onFailed={() => setFlyerFailed(true)}
+            />
+            <Box sx={{ p: "16px 20px", display: "flex", flexWrap: "wrap", gap: "14px 32px" }}>
+              {infoCells}
+            </Box>
+            {event.description && (
+              <Box sx={{ p: "14px 20px", borderTop: `1.5px solid ${tokens.border}` }}>
+                {descriptionText}
+              </Box>
+            )}
+          </Box>
+        ) : (
+          <>
+            <Box
               sx={{
-                fontFamily: '"Playfair Display", serif',
-                fontStyle: "italic",
-                fontSize: "0.9375rem",
-                lineHeight: 1.7,
+                background: "#fff",
+                borderRadius: "20px",
+                p: "16px 20px",
+                my: 2.5,
+                border: `1.5px solid ${tokens.border}`,
+                boxShadow: "0 1px 4px rgba(26,31,58,0.06)",
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "14px 32px",
               }}
             >
-              {event.description}
-            </Typography>
-          </Box>
-        )}
+              {infoCells}
+            </Box>
 
-        {event.flyer && <EventFlyer src={event.flyer} title={event.title} />}
+            {event.description && (
+              <Box
+                sx={{
+                  background: tokens.creamDark,
+                  borderRadius: "16px",
+                  p: "14px 18px",
+                  mb: 2.5,
+                  border: `1.5px solid ${tokens.border}`,
+                }}
+              >
+                {descriptionText}
+              </Box>
+            )}
+          </>
+        )}
 
         <HostUpdates
           announcements={announcements}
