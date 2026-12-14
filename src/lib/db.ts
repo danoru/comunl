@@ -399,6 +399,152 @@ export async function itemOwnedBy(
   ));
 }
 
+export interface GuestSuggestion {
+  userId: string;
+  name: string;
+  handle: string | null;
+  image: string | null;
+  // How many of the host's events this person has RSVP'd to.
+  events: number;
+}
+
+// People with accounts who have come to this host's events before (admins:
+// anyone who has RSVP'd to anything), minus whoever is already on this event's
+// list. Powers the "add a guest" autofill on the event admin page.
+export async function getGuestSuggestions(
+  tenantId: string,
+  eventId: string,
+  host: { userId: string; isAdmin: boolean },
+  query = "",
+  limit = 8
+): Promise<GuestSuggestion[]> {
+  const [events, guests, users] = await Promise.all([col("events"), col("guests"), col("users")]);
+
+  const eventFilter: Filter<Document> = { tenantId, deletedAt: { $exists: false } };
+  if (!host.isAdmin) {
+    eventFilter.$or = [
+      { createdBy: host.userId },
+      { hosts: host.userId },
+      { hostUserIds: host.userId },
+    ];
+  }
+  const eventIds = (await events.find(eventFilter).project({ id: 1 }).toArray()).map((e) => e.id);
+  if (eventIds.length === 0) return [];
+
+  const [counts, already] = await Promise.all([
+    guests
+      .aggregate([
+        { $match: { tenantId, eventId: { $in: eventIds }, userId: { $type: "string" } } },
+        { $group: { _id: "$userId", events: { $addToSet: "$eventId" } } },
+        { $project: { events: { $size: "$events" } } },
+      ])
+      .toArray(),
+    guests.distinct("userId", { tenantId, eventId, userId: { $type: "string" } }),
+  ]);
+  const onList = new Set<string>(already as string[]);
+  const eventCount = new Map<string, number>(
+    counts.filter((c) => !onList.has(c._id) && c._id !== host.userId).map((c) => [c._id, c.events])
+  );
+  if (eventCount.size === 0) return [];
+
+  const userFilter: Filter<Document> = { userId: { $in: [...eventCount.keys()] } };
+  const q = query.trim();
+  if (q) userFilter.name = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+  const docs = await users
+    .find(userFilter)
+    .project({ userId: 1, name: 1, handle: 1, image: 1 })
+    .toArray();
+
+  return docs
+    .map((u) => ({
+      userId: u.userId as string,
+      name: (u.name as string) ?? "Guest",
+      handle: (u.handle as string | undefined) ?? null,
+      image: (u.image as string | undefined) ?? null,
+      events: eventCount.get(u.userId) ?? 0,
+    }))
+    .sort((a, b) => b.events - a.events || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
+// Has this member RSVP'd to any event the host runs?
+export async function hasAttendedHostEvents(
+  tenantId: string,
+  host: { userId: string; isAdmin: boolean },
+  memberUserId: string
+): Promise<boolean> {
+  const [events, guests] = await Promise.all([col("events"), col("guests")]);
+  const eventIds = (
+    await events
+      .find({
+        tenantId,
+        deletedAt: { $exists: false },
+        $or: [{ createdBy: host.userId }, { hosts: host.userId }, { hostUserIds: host.userId }],
+      })
+      .project({ id: 1 })
+      .toArray()
+  ).map((e) => e.id);
+  if (eventIds.length === 0) return false;
+  return !!(await guests.findOne(
+    { tenantId, eventId: { $in: eventIds }, userId: memberUserId },
+    { projection: { _id: 1 } }
+  ));
+}
+
+export interface AdminUserRow {
+  userId: string;
+  name: string;
+  email: string;
+  handle: string | null;
+  image: string | null;
+  city: string | null;
+  state: string | null;
+  profileVisibility: string;
+  createdAt: string;
+  lastSeenAt: string;
+  rsvps: number;
+  hosted: number;
+}
+
+// Every member of a tenant, for the admin user list.
+export async function getAdminUsers(tenantId: string): Promise<AdminUserRow[]> {
+  const [users, guests, events] = await Promise.all([col("users"), col("guests"), col("events")]);
+  const [docs, rsvpAgg, hostedAgg] = await Promise.all([
+    users.find({ tenantId }).sort({ createdAt: -1 }).limit(2000).toArray(),
+    guests
+      .aggregate([
+        { $match: { tenantId, userId: { $type: "string" } } },
+        { $group: { _id: "$userId", n: { $sum: 1 } } },
+      ])
+      .toArray(),
+    events
+      .aggregate([
+        { $match: { tenantId, deletedAt: { $exists: false }, createdBy: { $type: "string" } } },
+        { $group: { _id: "$createdBy", n: { $sum: 1 } } },
+      ])
+      .toArray(),
+  ]);
+  const rsvps = new Map<string, number>(rsvpAgg.map((r) => [r._id, r.n]));
+  const hosted = new Map<string, number>(hostedAgg.map((r) => [r._id, r.n]));
+  const iso = (value: unknown) =>
+    value instanceof Date ? value.toISOString() : value ? String(value) : "";
+
+  return docs.map((u) => ({
+    userId: u.userId,
+    name: u.name ?? "—",
+    email: u.email ?? "—",
+    handle: u.handle ?? null,
+    image: u.image ?? null,
+    city: u.city ?? null,
+    state: u.state ?? null,
+    profileVisibility: u.profileVisibility ?? "mutual",
+    createdAt: iso(u.createdAt),
+    lastSeenAt: iso(u.updatedAt),
+    rsvps: rsvps.get(u.userId) ?? 0,
+    hosted: hosted.get(u.userId) ?? 0,
+  }));
+}
+
 export async function deleteGuest(
   tenantId: string,
   eventId: string,

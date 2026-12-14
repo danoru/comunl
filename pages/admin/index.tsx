@@ -284,6 +284,14 @@ export default function AdminDashboardPage({ data, siteName, tenantId, tenants }
                 joined: u.createdAt ? siteTime(u.createdAt).format("MMM D, YYYY") : "—",
               }))}
             />
+            <Box sx={{ mt: 1.5, textAlign: "right" }}>
+              <Link
+                href={`/admin/users?tenant=${encodeURIComponent(tenantId)}`}
+                style={{ color: tokens.orange, fontSize: "0.8125rem", fontWeight: 600 }}
+              >
+                View all {totals.users.toLocaleString()} →
+              </Link>
+            </Box>
           </Card>
 
           <Card title="Recent events">

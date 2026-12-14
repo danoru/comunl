@@ -2,7 +2,10 @@ import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import {
+  Autocomplete,
+  Avatar,
   Box,
   Button,
   Chip,
@@ -29,10 +32,13 @@ import React from "react";
 
 import ConfirmDialog from "../../../src/components/ConfirmDialog";
 import CoHostPicker, { type HostUser } from "../../../src/components/events/CoHostPicker";
+import ImageUploadButton from "../../../src/components/ImageUploadButton";
 import { apiErrorMessage, useToast } from "../../../src/components/Toast";
 import { adminGuard, getSession } from "../../../src/lib/auth";
 import { SITE_TIMEZONE, siteTime } from "../../../src/lib/dates";
 import { getEvent, getGuests, getItems } from "../../../src/lib/db";
+import type { GuestSuggestion } from "../../../src/lib/db";
+import { IMAGE_URL_HINT, isAllowedImageUrl } from "../../../src/lib/images";
 import { inviteUrl } from "../../../src/lib/invite";
 import { canEditEvent } from "../../../src/lib/permissions";
 import { getSiteConfig } from "../../../src/models";
@@ -75,6 +81,12 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [items, setItems] = React.useState<SerializedItem[]>(initialItems);
   const [guests, setGuests] = React.useState<SerializedGuest[]>(initialGuests);
   const [newGuest, setNewGuest] = React.useState("");
+  // A past guest picked from the suggestions; null while the host types a plain name.
+  const [selectedMember, setSelectedMember] = React.useState<GuestSuggestion | null>(null);
+  const [suggestions, setSuggestions] = React.useState<GuestSuggestion[]>([]);
+  const [suggestEnabled, setSuggestEnabled] = React.useState(false);
+  const [suggestOpen, setSuggestOpen] = React.useState(false);
+  const highlightedRef = React.useRef(false);
   const [newGuestPlus, setNewGuestPlus] = React.useState(0);
   const [addingGuest, setAddingGuest] = React.useState(false);
   const headcount = guests.reduce((sum, g) => sum + (g.totalCount ?? 1), 0);
@@ -112,7 +124,34 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   }, [event.id, event.isPrivate, inviteCode]);
 
   const hostRecs = items.filter((i) => i.itemType === "host-rec");
-  const flyerValid = /^https?:\/\/(i\.)?imgur\.com\/.+/i.test(flyer);
+  const flyerValid = isAllowedImageUrl(flyer);
+
+  const visibleSuggestions = suggestions.filter((s) => !guests.some((g) => g.userId === s.userId));
+
+  // Past guests matching what the host is typing (members with accounts).
+  React.useEffect(() => {
+    if (!suggestEnabled || selectedMember) return;
+    let cancelled = false;
+    const timer = setTimeout(
+      async () => {
+        try {
+          const res = await fetch(
+            `/api/${event.id}/guest-suggestions?q=${encodeURIComponent(newGuest.trim())}`
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!cancelled && Array.isArray(data)) setSuggestions(data);
+        } catch {
+          // Suggestions are a convenience; stay quiet if they fail.
+        }
+      },
+      newGuest.trim() ? 250 : 0
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [event.id, newGuest, selectedMember, suggestEnabled]);
 
   async function handleResetInvite() {
     setResetting(true);
@@ -215,7 +254,8 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   }
 
   async function handleAddGuest() {
-    const name = newGuest.trim();
+    const member = selectedMember;
+    const name = member ? member.name : newGuest.trim();
     if (!name || addingGuest) return;
     setAddingGuest(true);
     try {
@@ -226,6 +266,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           displayName: name,
           additionalGuests: Array.from({ length: newGuestPlus }, () => ({})),
           addedByHost: true,
+          ...(member ? { userId: member.userId } : {}),
         }),
       });
       if (!res.ok) {
@@ -235,6 +276,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
       const guest: SerializedGuest = await res.json();
       setGuests((prev) => [...prev, guest]);
       setNewGuest("");
+      setSelectedMember(null);
       setNewGuestPlus(0);
       toast.success(`Added ${name}`);
     } catch {
@@ -468,14 +510,23 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             value={date}
             onChange={setDate}
           />
-          <TextField
-            fullWidth
-            error={!!flyer && !flyerValid}
-            helperText="Imgur direct link — e.g. https://i.imgur.com/abc123.png"
-            label="Flyer URL"
-            value={flyer}
-            onChange={(e) => setFlyer(e.target.value)}
-          />
+          <Box sx={{ alignItems: "flex-start", display: "flex", flexWrap: "wrap", gap: 1 }}>
+            <TextField
+              error={!!flyer && !flyerValid}
+              helperText={IMAGE_URL_HINT}
+              label="Flyer URL"
+              sx={{ flex: "1 1 220px" }}
+              value={flyer}
+              onChange={(e) => setFlyer(e.target.value)}
+            />
+            <Box sx={{ pt: "8px" }}>
+              <ImageUploadButton
+                label="Upload flyer"
+                target={{ kind: "flyer" }}
+                onUploaded={setFlyer}
+              />
+            </Box>
+          </Box>
 
           {flyerValid && (
             <Box
@@ -702,25 +753,93 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           sx={{ color: tokens.muted, mt: -1, mb: 1.5, display: "block" }}
           variant="caption"
         >
-          Know someone&apos;s coming who won&apos;t RSVP here? Add them yourself so the headcount is
-          right.
+          Add people yourself: pick someone who&apos;s been to your events before and they&apos;ll
+          be notified, or type a name for anyone without an account.
         </Typography>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1.5, alignItems: "flex-start" }}>
-          <TextField
+          <Autocomplete<GuestSuggestion, false, false, true>
+            freeSolo
             disabled={addingGuest}
-            label="Guest name"
+            filterOptions={(options) => options}
+            getOptionKey={(option) => (typeof option === "string" ? option : option.userId)}
+            getOptionLabel={(option) => (typeof option === "string" ? option : option.name)}
+            inputValue={newGuest}
+            open={suggestOpen && visibleSuggestions.length > 0}
+            options={visibleSuggestions}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                helperText={
+                  selectedMember
+                    ? "Has an account — they'll be notified when you add them"
+                    : undefined
+                }
+                inputProps={{ ...params.inputProps, maxLength: 100 }}
+                label="Guest name"
+              />
+            )}
+            renderOption={({ key, ...optionProps }, option) => (
+              <Box
+                key={key}
+                component="li"
+                {...optionProps}
+                sx={{ alignItems: "center", display: "flex", gap: 1.25 }}
+              >
+                <Avatar
+                  src={option.image ?? undefined}
+                  sx={{ fontSize: "0.8125rem", height: 28, width: 28 }}
+                >
+                  {option.name[0]?.toUpperCase()}
+                </Avatar>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography noWrap sx={{ fontSize: "0.9375rem", fontWeight: 600 }}>
+                    {option.name}
+                  </Typography>
+                  <Typography noWrap sx={{ color: tokens.muted }} variant="caption">
+                    {option.handle ? `@${option.handle} · ` : ""}came to{" "}
+                    {option.events === 1 ? "1 of your events" : `${option.events} of your events`}
+                  </Typography>
+                </Box>
+              </Box>
+            )}
             size="small"
-            slotProps={{ htmlInput: { maxLength: 100 } }}
-            sx={{ flex: { xs: "1 1 100%", sm: "1 1 0" } }}
-            value={newGuest}
-            onChange={(e) => setNewGuest(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleAddGuest();
+            sx={{ flex: { xs: "1 1 100%", sm: "1 1 0" }, minWidth: 0 }}
+            value={selectedMember}
+            onChange={(_, value) => {
+              if (value && typeof value !== "string") {
+                setSelectedMember(value);
+                setNewGuest(value.name);
+              } else {
+                setSelectedMember(null);
               }
             }}
+            onClose={() => {
+              setSuggestOpen(false);
+              highlightedRef.current = false;
+            }}
+            onFocus={() => {
+              setSuggestEnabled(true);
+              setSuggestOpen(true);
+            }}
+            onHighlightChange={(_, option) => {
+              highlightedRef.current = option !== null;
+            }}
+            onInputChange={(_, value, reason) => {
+              setNewGuest(value);
+              // Typing or clearing after picking someone means it's a plain name again.
+              if (reason === "input" || reason === "clear") setSelectedMember(null);
+              if (reason === "input") setSuggestOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              // Enter on a highlighted suggestion picks it; otherwise it adds the guest.
+              if (suggestOpen && highlightedRef.current) return;
+              e.preventDefault();
+              (e as typeof e & { defaultMuiPrevented?: boolean }).defaultMuiPrevented = true;
+              handleAddGuest();
+            }}
+            onOpen={() => setSuggestOpen(true)}
           />
           <TextField
             disabled={addingGuest}
@@ -735,7 +854,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             }
           />
           <Button
-            disabled={addingGuest || !newGuest.trim()}
+            disabled={addingGuest || (!selectedMember && !newGuest.trim())}
             startIcon={<AddRoundedIcon />}
             sx={{ flexShrink: 0, height: 40 }}
             variant="outlined"
@@ -754,6 +873,11 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           {guests.map((guest) => (
             <Chip
               key={guest._id}
+              icon={
+                guest.userId ? (
+                  <PersonRoundedIcon sx={{ color: `${tokens.muted} !important`, fontSize: 16 }} />
+                ) : undefined
+              }
               label={
                 guest.totalCount > 1
                   ? `${guest.displayName} +${guest.totalCount - 1}`

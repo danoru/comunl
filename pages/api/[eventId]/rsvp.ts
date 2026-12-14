@@ -7,6 +7,8 @@ import {
   addGuest,
   addGuestOnce,
   getExistingRSVP,
+  getUser,
+  hasAttendedHostEvents,
   guestOwnedBy,
   updateGuest,
   deleteGuest,
@@ -15,6 +17,7 @@ import {
 } from "../../../src/lib/db";
 import { requireEventAccess } from "../../../src/lib/eventAccess";
 import { ensureGuestToken, readGuestToken } from "../../../src/lib/guestToken";
+import { notifyAddedToEvent } from "../../../src/lib/notify";
 import { canEditEvent } from "../../../src/lib/permissions";
 import { rateLimit } from "../../../src/lib/rateLimit";
 import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
@@ -28,6 +31,9 @@ const CreateRSVPSchema = z.object({
     .default([]),
   // Hosts only: add someone who is coming but won't RSVP on the site themselves.
   addedByHost: z.boolean().optional(),
+  // With addedByHost: put an existing member on the list (so they get the
+  // event's notifications) instead of a name with no account behind it.
+  userId: z.string().min(1).max(100).optional(),
 });
 
 const UpdateRSVPSchema = z.object({
@@ -82,6 +88,34 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           errors: hostAdd.error.flatten().fieldErrors,
         });
       }
+      const invitedUserId = hostAdd.data.userId;
+      if (invitedUserId) {
+        // Only people this host could have found through the suggestions:
+        // members who came to one of their events before (admins: anyone).
+        const isAdmin = (session as any)?.isAdmin ?? false;
+        const member = await getUser(invitedUserId);
+        const known =
+          !!member &&
+          !!userId &&
+          (isAdmin || (await hasAttendedHostEvents(tenantId, { userId, isAdmin }, invitedUserId)));
+        if (!member || !known) return res.status(404).json({ message: "Member not found" });
+
+        const invited = await addGuestOnce(tenantId, eventId, invitedUserId, {
+          displayName: member.name,
+          additionalGuests: hostAdd.data.additionalGuests,
+          addedByHost: true,
+        });
+        if (!invited) {
+          return res.status(409).json({ message: `${member.name} is already on the guest list` });
+        }
+        await notifyAddedToEvent(tenantId, event, invitedUserId, {
+          userId: userId!,
+          name: session?.user?.name ?? "A host",
+          image: session?.user?.image ?? null,
+        });
+        return res.status(201).json(invited);
+      }
+
       const added = await addGuest(tenantId, eventId, {
         displayName: hostAdd.data.displayName.trim(),
         additionalGuests: hostAdd.data.additionalGuests,

@@ -149,6 +149,26 @@ export async function notifyEventUpdate(
   );
 }
 
+// A host put someone on the guest list themselves.
+export async function notifyAddedToEvent(
+  tenantId: string,
+  event: SerializedEvent,
+  guestUserId: string,
+  actor: Actor
+): Promise<void> {
+  if (guestUserId === actor.userId) return;
+  await fanOut(tenantId, [
+    {
+      userId: guestUserId,
+      type: "added_to_event",
+      actorName: actor.name,
+      actorImage: actor.image,
+      subject: { kind: "event", id: event.id },
+      message: `${actor.name} added you to the guest list for "${event.title.slice(0, 120)}"`,
+    },
+  ]);
+}
+
 export async function notifyNewFollower(
   tenantId: string,
   followeeUserId: string,
