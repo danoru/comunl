@@ -249,9 +249,20 @@ GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
 ADMIN_EMAILS=you@example.com       # comma-separated
 
+# Optional: use a different database on the same cluster (default: comunl).
+# Point local development at a scratch one so it never writes to production.
+MONGODB_DB=comunl_dev
+
 # Optional: Web Push (generate with `npx web-push generate-vapid-keys`)
 NEXT_PUBLIC_VAPID_PUBLIC_KEY=...
 VAPID_PRIVATE_KEY=...
+VAPID_SUBJECT=mailto:you@example.com
+
+# Optional: site details
+NEXT_PUBLIC_SITE_URL=https://comunl.app   # canonical URL for link previews
+NEXT_PUBLIC_OG_IMAGE=/og.png              # default preview image
+NEXT_PUBLIC_TIMEZONE=America/Los_Angeles  # time zone event dates are shown in (this is the default)
+NEXT_PUBLIC_CONTACT_EMAIL=you@example.com # shown on the privacy page for data requests
 
 # Optional: run as a branded tenant instead of the main site
 NEXT_PUBLIC_TENANT_ID=codyparty
