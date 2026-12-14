@@ -340,17 +340,90 @@ export async function getUser(userId: string): Promise<SerializedUser | null> {
   return serializeUser(parseOne(withId(UserSchema), doc) as any);
 }
 
+// Called on every sign-in. Only what the identity provider owns (email, avatar)
+// and the tenant are refreshed; anything the user can edit themselves (name,
+// notification and dietary preferences) is written once, on first sign-in, so
+// signing in again never wipes their changes.
 export async function upsertUser(data: User): Promise<SerializedUser> {
   const c = await col("users");
-  const { createdAt, ...rest } = UserSchema.parse({ ...data, updatedAt: new Date() });
-  await c.updateOne(
-    { userId: data.userId },
-    { $set: rest, $setOnInsert: { createdAt: createdAt ?? new Date() } },
-    { upsert: true }
-  );
-  const updated = await c.findOne({ userId: data.userId });
+  const now = new Date();
+  const user = UserSchema.parse({ ...data, updatedAt: now });
+
+  const refreshed: Record<string, unknown> = {
+    email: user.email,
+    tenantId: user.tenantId,
+    updatedAt: now,
+  };
+  if (user.image) refreshed.image = user.image;
+
+  if (await c.findOne({ userId: user.userId })) {
+    await c.updateOne({ userId: user.userId }, { $set: refreshed });
+    await ensureUserHandle(user.userId);
+  } else {
+    // New users are inserted *with* a handle: the (tenantId, handle) unique
+    // index would reject a second handle-less user in the same tenant.
+    await claimHandle(c, user.tenantId, user.email, (handle) =>
+      c.updateOne(
+        { userId: user.userId },
+        {
+          $set: refreshed,
+          $setOnInsert: {
+            name: user.name,
+            notificationPreferences: user.notificationPreferences,
+            handle,
+            createdAt: user.createdAt ?? now,
+          },
+        },
+        { upsert: true }
+      )
+    );
+  }
+
+  const updated = await c.findOne({ userId: user.userId });
   return serializeUser(parseOne(withId(UserSchema), updated) as any);
 }
+
+// Tries handles derived from the email local-part, suffixed on collision
+// (same rule as scripts/migrate-social.ts), until `write` succeeds with one.
+async function claimHandle(
+  c: Collection<Document>,
+  tenantId: string,
+  email: string,
+  write: (handle: string) => Promise<unknown>
+): Promise<void> {
+  const local = email.split("@")[0] ?? "";
+  const base = local.toLowerCase().replace(/[^a-z0-9]/g, "") || "user";
+
+  for (let n = 1; n <= 50; n++) {
+    const candidate = n === 1 ? base : `${base}${n}`;
+    if (await c.findOne({ tenantId, handle: candidate })) continue;
+    try {
+      await write(candidate);
+      return;
+    } catch (e: any) {
+      // Lost a race for this handle against the unique index — try the next.
+      if (e?.code !== 11000) throw e;
+    }
+  }
+  throw new Error(`Could not find a free handle for ${base}`);
+}
+
+// Gives an existing user a profile handle if they don't have one yet. Without
+// a handle a user has no profile page and can't be followed.
+export async function ensureUserHandle(userId: string): Promise<string | null> {
+  const c = await col("users");
+  const doc = await c.findOne({ userId });
+  if (!doc) return null;
+  if (typeof doc.handle === "string" && doc.handle.length > 0) return doc.handle;
+
+  // Only claim one if the user is still handle-less (concurrent sign-ins).
+  await claimHandle(c, doc.tenantId, String(doc.email ?? ""), (handle) =>
+    c.updateOne({ userId, handle: { $in: [null, ""] } }, { $set: { handle } })
+  );
+  const current = await c.findOne({ userId });
+  return typeof current?.handle === "string" ? current.handle : null;
+}
+
 export async function updateUser(
   userId: string,
   data: Partial<Pick<User, "name" | "phone" | "city" | "state" | "dietaryPreferences">>
