@@ -9,7 +9,12 @@ import { getServerSession } from "next-auth/next";
 import React, { useState } from "react";
 
 import { EventCard } from "../../src/components/events/EventCard";
-import { getUserByHandle, getFollowState, getVisibleEvents, getIntents } from "../../src/lib/db";
+import {
+  getUserByHandle,
+  getFollowState,
+  getVisibleEvents,
+  getUserIntents,
+} from "../../src/lib/db";
 import { getSiteConfig, isFriend, isMainSite } from "../../src/models";
 import type { FollowState, SerializedEvent, SerializedIntent } from "../../src/models";
 import { tokens } from "../../src/styles/theme";
@@ -238,7 +243,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
           $or: [{ createdBy: user.userId }, { hosts: user.userId }, { hostUserIds: user.userId }],
           date: { $gte: new Date() },
         }),
-        getIntents(site.tenantId, user.userId),
+        getUserIntents(site.tenantId, user.userId, isSelf || isFriend(followState)),
       ]);
 
   return {
@@ -254,7 +259,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
       },
       initialFollowState: followState,
       hosting,
-      rallies: allIntents.filter((i) => i.userId === user.userId && i.status === "open"),
+      rallies: allIntents,
     },
   };
 };

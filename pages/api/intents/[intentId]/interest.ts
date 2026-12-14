@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { requireApiSession, requireMainSite } from "../../../../src/lib/auth";
 import {
   getIntent,
+  getMutualIds,
   getUser,
   addIntentInterest,
   removeIntentInterest,
@@ -20,6 +21,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   const intent = await getIntent(tenantId, intentId);
   if (!intent) return res.status(404).json({ message: "Rally not found" });
+
+  // Friends-only rallies exist only for the author, their mutual friends and
+  // admins (moderation) — to everyone else they look like they aren't there.
+  if (intent.visibility === "friends" && intent.userId !== auth.userId && !auth.isAdmin) {
+    const mutualIds = await getMutualIds(tenantId, auth.userId);
+    if (!mutualIds.includes(intent.userId)) {
+      return res.status(404).json({ message: "Rally not found" });
+    }
+  }
 
   if (req.method === "POST") {
     if (intent.status !== "open") {

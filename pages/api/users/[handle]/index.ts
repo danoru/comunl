@@ -5,7 +5,7 @@ import {
   getUserByHandle,
   getFollowState,
   getVisibleEvents,
-  getIntents,
+  getUserIntents,
 } from "../../../../src/lib/db";
 import { getSiteConfig, isFriend } from "../../../../src/models";
 
@@ -51,13 +51,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).json({ ...base, limited: true });
   }
 
-  // Full profile: public upcoming events they host + their open public rallies.
+  // Full profile: public upcoming events they host + their open rallies (friends-only ones for friends).
   const [events, intents] = await Promise.all([
     getVisibleEvents(tenantId, undefined, {
       $or: [{ createdBy: user.userId }, { hosts: user.userId }, { hostUserIds: user.userId }],
       date: { $gte: new Date() },
     }),
-    getIntents(tenantId, user.userId),
+    getUserIntents(tenantId, user.userId, isSelf || isFriend(followState)),
   ]);
 
   return res.status(200).json({
@@ -66,6 +66,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     city: user.city ?? null,
     state: user.state ?? null,
     hosting: events,
-    rallies: intents.filter((i) => i.userId === user.userId && i.status === "open"),
+    rallies: intents,
   });
 }

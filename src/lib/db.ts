@@ -562,6 +562,26 @@ export async function getIntents(
   return parseMany(withId(IntentSchema), docs).map(serializeIntent as any);
 }
 
+// One person's open rallies, for their profile. Friends-only rallies are
+// included only when the viewer is the owner or a mutual friend.
+export async function getUserIntents(
+  tenantId: string,
+  ownerUserId: string,
+  includeFriendsOnly: boolean,
+  limit = 50
+): Promise<SerializedIntent[]> {
+  const c = await col("intents");
+  const filter: Filter<Document> = {
+    tenantId,
+    userId: ownerUserId,
+    status: "open",
+    expiresAt: { $gt: new Date() },
+  };
+  if (!includeFriendsOnly) filter.visibility = "public";
+  const docs = await c.find(filter).sort({ createdAt: -1 }).limit(limit).toArray();
+  return parseMany(withId(IntentSchema), docs).map(serializeIntent as any);
+}
+
 export async function getIntent(
   tenantId: string,
   intentId: string
