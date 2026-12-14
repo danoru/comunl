@@ -50,13 +50,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const q = ((req.query.q as string) ?? "").trim();
   if (q.length < 2 || q.length > 100) return res.status(200).json([]);
 
-  // Email stays matchable (so typing someone's address finds them) but is
-  // never returned — only name/handle/image leave this endpoint.
+  // A full email address still finds its owner, but partial matches would let
+  // someone discover addresses a few characters at a time, so email only
+  // matches exactly. It is never returned — only name/handle/image leave here.
   const regex = new RegExp(escapeRegex(q), "i");
+  const exactEmail = new RegExp(`^${escapeRegex(q)}$`, "i");
   const users = await col
     .find({
       tenantId,
-      $or: [{ name: { $regex: regex } }, { email: { $regex: regex } }],
+      $or: [{ name: { $regex: regex } }, { email: { $regex: exactEmail } }],
     })
     .project({ userId: 1, name: 1, handle: 1, image: 1 })
     .limit(8)

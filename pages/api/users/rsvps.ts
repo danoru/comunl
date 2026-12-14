@@ -25,10 +25,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       { $match: { userId, tenantId } },
       { $sort: { createdAt: -1 } },
       {
+        // Event ids are only unique per tenant, and deleted events must not
+        // resurface here.
         $lookup: {
           from: "events",
-          localField: "eventId",
-          foreignField: "id",
+          let: { eventId: "$eventId" },
+          pipeline: [
+            {
+              $match: {
+                tenantId,
+                deletedAt: { $exists: false },
+                $expr: { $eq: ["$id", "$$eventId"] },
+              },
+            },
+          ],
           as: "eventData",
         },
       },

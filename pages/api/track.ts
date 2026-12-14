@@ -1,9 +1,8 @@
-import { createHash } from "crypto";
-
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 
 import { addPageView } from "../../src/lib/db";
+import { visitorHash } from "../../src/lib/visitor";
 import { getSiteConfig, TrackSchema } from "../../src/models";
 import type { Device } from "../../src/models";
 
@@ -35,23 +34,6 @@ function detectDevice(userAgent: string): Device {
   if (/mobi|android|iphone|ipod/.test(ua)) return "mobile";
   if (ua) return "desktop";
   return "unknown";
-}
-
-function clientIp(req: NextApiRequest): string {
-  const forwarded = header(req, "x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return req.socket.remoteAddress ?? "unknown";
-}
-
-// Daily-rotating salted hash: enough to count repeat visits within a day,
-// impossible to reverse to an IP or follow across days.
-function visitorHash(req: NextApiRequest): string {
-  const secret = process.env.NEXTAUTH_SECRET ?? "comunl-analytics";
-  const day = new Date().toISOString().slice(0, 10);
-  const ua = (req.headers["user-agent"] as string) ?? "";
-  return createHash("sha256")
-    .update(`${secret}:${day}:${clientIp(req)}:${ua}`)
-    .digest("hex");
 }
 
 function referrerHost(referrer: string | undefined, ownHost: string | null): string | null {

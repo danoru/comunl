@@ -58,7 +58,9 @@ const DB_NAME = process.env.MONGODB_DB ?? "comunl";
 export async function getClient(): Promise<MongoClient> {
   if (cachedClient) return cachedClient;
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is not set");
-  cachedClient = await MongoClient.connect(process.env.MONGODB_URI);
+  // ignoreUndefined: an `undefined` field is left out of the document instead
+  // of being stored as null, which the schemas' optional fields then reject.
+  cachedClient = await MongoClient.connect(process.env.MONGODB_URI, { ignoreUndefined: true });
   return cachedClient;
 }
 
@@ -70,6 +72,12 @@ export async function getDb() {
 async function col<T extends Document>(name: string): Promise<Collection<T>> {
   const db = await getDb();
   return db.collection<T>(name);
+}
+
+// Ids arrive from URLs and request bodies; a malformed one is "not found",
+// not a server error.
+function toObjectId(id: unknown): ObjectId | null {
+  return typeof id === "string" && ObjectId.isValid(id) ? new ObjectId(id) : null;
 }
 
 function parseMany<T>(schema: z.ZodType<T>, docs: unknown[]): T[] {
@@ -130,7 +138,9 @@ export async function getVisibleEvents(
   filter: Filter<Document> = {},
   sort: Sort = { date: -1 }
 ): Promise<SerializedEvent[]> {
-  return getEvents(tenantId, { ...filter, ...eventVisibilityFilter(viewer) }, sort);
+  // $and, not a spread: both sides can carry their own $or and neither may
+  // overwrite the other.
+  return getEvents(tenantId, { $and: [filter, eventVisibilityFilter(viewer)] }, sort);
 }
 
 export async function getEvent(tenantId: string, eventId: string): Promise<SerializedEvent | null> {
@@ -206,7 +216,9 @@ export async function deleteItem(
   itemId: string
 ): Promise<boolean> {
   const c = await col("items");
-  const result = await c.deleteOne({ _id: new ObjectId(itemId), tenantId, eventId });
+  const _id = toObjectId(itemId);
+  if (!_id) return false;
+  const result = await c.deleteOne({ _id, tenantId, eventId });
   return result.deletedCount > 0;
 }
 
@@ -216,7 +228,9 @@ export async function getItem(
   itemId: string
 ): Promise<SerializedItem | null> {
   const c = await col("items");
-  const doc = await c.findOne({ _id: new ObjectId(itemId), tenantId, eventId });
+  const _id = toObjectId(itemId);
+  if (!_id) return null;
+  const doc = await c.findOne({ _id, tenantId, eventId });
   if (!doc) return null;
   return serializeItem(parseOne(withId(ItemSchema), doc) as any);
 }
@@ -226,7 +240,10 @@ export async function updateItem(
   eventId: string,
   itemId: string,
   set: Partial<Omit<Item, "tenantId" | "eventId">>,
-  unset: (keyof Item)[] = []
+  unset: (keyof Item)[] = [],
+  // Extra conditions the item must still meet, so check-then-write races
+  // (two people claiming at once) resolve to exactly one winner.
+  onlyIf: Filter<Document> = {}
 ): Promise<boolean> {
   const c = await col("items");
   const update: Record<string, unknown> = {};
@@ -235,7 +252,9 @@ export async function updateItem(
     update.$unset = Object.fromEntries(unset.map((k) => [k, ""]));
   }
   if (!update.$set && !update.$unset) return false;
-  const result = await c.updateOne({ _id: new ObjectId(itemId), tenantId, eventId }, update);
+  const _id = toObjectId(itemId);
+  if (!_id) return false;
+  const result = await c.updateOne({ ...onlyIf, _id, tenantId, eventId }, update);
   return result.modifiedCount > 0;
 }
 
@@ -256,6 +275,26 @@ export async function getGuestCount(tenantId: string, eventId: string): Promise<
   return result[0]?.total ?? 0;
 }
 
+// Signed-in RSVP: at most one per person per event, even when two requests
+// race (double tap). Returns null when the user already has an RSVP.
+export async function addGuestOnce(
+  tenantId: string,
+  eventId: string,
+  userId: string,
+  data: Omit<Guest, "tenantId" | "eventId" | "totalCount" | "createdAt" | "userId">
+): Promise<SerializedGuest | null> {
+  const c = await col("guests");
+  const totalCount = 1 + (data.additionalGuests?.length ?? 0);
+  const doc = GuestSchema.parse({ ...data, userId, tenantId, eventId, totalCount });
+  const result = await c.updateOne(
+    { tenantId, eventId, userId },
+    { $setOnInsert: doc as any },
+    { upsert: true }
+  );
+  if (!result.upsertedId) return null;
+  return serializeGuest({ _id: result.upsertedId, ...doc } as any);
+}
+
 export async function addGuest(
   tenantId: string,
   eventId: string,
@@ -269,6 +308,97 @@ export async function addGuest(
   return serializeGuest({ _id, ...doc } as any);
 }
 
+// Who may change an RSVP besides a host: the signed-in user it belongs to, or
+// the browser holding the token it was created with.
+function ownerFilter(userId?: string, editToken?: string): Filter<Document> | null {
+  const or: Filter<Document>[] = [];
+  if (userId) or.push({ userId });
+  if (editToken) or.push({ editToken });
+  return or.length > 0 ? { $or: or } : null;
+}
+
+export async function findOwnGuest(
+  tenantId: string,
+  eventId: string,
+  userId?: string,
+  editToken?: string
+): Promise<SerializedGuest | null> {
+  const owner = ownerFilter(userId, editToken);
+  if (!owner) return null;
+  const c = await col("guests");
+  const doc = await c.findOne({ tenantId, eventId, ...owner });
+  if (!doc) return null;
+  return serializeGuest(parseOne(withId(GuestSchema), doc) as any);
+}
+
+export async function guestOwnedBy(
+  tenantId: string,
+  eventId: string,
+  guestId: string,
+  userId?: string,
+  editToken?: string
+): Promise<boolean> {
+  const _id = toObjectId(guestId);
+  const owner = ownerFilter(userId, editToken);
+  if (!_id || !owner) return false;
+  const c = await col("guests");
+  return !!(await c.findOne({ _id, tenantId, eventId, ...owner }, { projection: { _id: 1 } }));
+}
+
+export async function updateGuest(
+  tenantId: string,
+  eventId: string,
+  guestId: string,
+  data: Partial<Pick<Guest, "displayName" | "additionalGuests">>
+): Promise<SerializedGuest | null> {
+  const _id = toObjectId(guestId);
+  if (!_id) return null;
+  const c = await col("guests");
+  const set: Record<string, unknown> = {};
+  if (data.displayName !== undefined) set.displayName = data.displayName;
+  if (data.additionalGuests !== undefined) {
+    set.additionalGuests = data.additionalGuests;
+    set.totalCount = 1 + data.additionalGuests.length;
+  }
+  if (Object.keys(set).length > 0) await c.updateOne({ _id, tenantId, eventId }, { $set: set });
+  const doc = await c.findOne({ _id, tenantId, eventId });
+  if (!doc) return null;
+  return serializeGuest(parseOne(withId(GuestSchema), doc) as any);
+}
+
+export async function getOwnItemIds(
+  tenantId: string,
+  eventId: string,
+  userId?: string,
+  editToken?: string
+): Promise<string[]> {
+  const owner = ownerFilter(userId, editToken);
+  if (!owner) return [];
+  const c = await col("items");
+  const docs = await c
+    .find({ tenantId, eventId, itemType: { $ne: "host-rec" }, ...owner })
+    .project({ _id: 1 })
+    .toArray();
+  return docs.map((d) => d._id.toString());
+}
+
+export async function itemOwnedBy(
+  tenantId: string,
+  eventId: string,
+  itemId: string,
+  userId?: string,
+  editToken?: string
+): Promise<boolean> {
+  const _id = toObjectId(itemId);
+  const owner = ownerFilter(userId, editToken);
+  if (!_id || !owner) return false;
+  const c = await col("items");
+  return !!(await c.findOne(
+    { _id, tenantId, eventId, itemType: { $ne: "host-rec" }, ...owner },
+    { projection: { _id: 1 } }
+  ));
+}
+
 export async function deleteGuest(
   tenantId: string,
   eventId: string,
@@ -276,7 +406,9 @@ export async function deleteGuest(
   userId?: string
 ): Promise<boolean> {
   const c = await col("guests");
-  const filter: any = { _id: new ObjectId(guestId), tenantId, eventId };
+  const _id = toObjectId(guestId);
+  if (!_id) return false;
+  const filter: any = { _id, tenantId, eventId };
   if (userId) filter.userId = userId;
   const result = await c.deleteOne(filter);
   return result.deletedCount > 0;
@@ -327,7 +459,9 @@ export async function deleteComment(
   userId?: string
 ): Promise<boolean> {
   const c = await col("comments");
-  const filter: any = { _id: new ObjectId(commentId), tenantId, eventId };
+  const _id = toObjectId(commentId);
+  if (!_id) return false;
+  const filter: any = { _id, tenantId, eventId };
   if (userId) filter.userId = userId;
   const result = await c.deleteOne(filter);
   return result.deletedCount > 0;
@@ -783,9 +917,15 @@ export async function upsertPushSubscription(
   );
 }
 
-export async function deletePushSubscription(tenantId: string, endpoint: string): Promise<boolean> {
+// Without a userId this prunes a dead endpoint for whoever owned it (send
+// path); with one, a user can only remove their own subscription.
+export async function deletePushSubscription(
+  tenantId: string,
+  endpoint: string,
+  userId?: string
+): Promise<boolean> {
   const c = await col("pushSubscriptions");
-  const result = await c.deleteMany({ tenantId, endpoint });
+  const result = await c.deleteMany({ tenantId, endpoint, ...(userId ? { userId } : {}) });
   return result.deletedCount > 0;
 }
 

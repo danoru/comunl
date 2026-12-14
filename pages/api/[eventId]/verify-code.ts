@@ -6,6 +6,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 import { getEvent } from "../../../src/lib/db";
 import { inviteCodeMatches, inviteCookies } from "../../../src/lib/invite";
+import { rateLimit } from "../../../src/lib/rateLimit";
 import { getSiteConfig } from "../../../src/models";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -16,10 +17,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   const { eventId } = req.query as { eventId: string };
   const { tenantId } = getSiteConfig();
-  const { code } = req.body as { code: string };
+  const code = (req.body as { code?: unknown } | undefined)?.code;
 
-  if (!code?.trim()) {
+  if (typeof code !== "string" || !code.trim()) {
     return res.status(400).json({ message: "Code is required" });
+  }
+
+  // Codes are short; cap guesses per visitor per event.
+  if (
+    !(await rateLimit(req, res, {
+      action: `verify-code:${eventId}`,
+      limit: 10,
+      windowSeconds: 600,
+    }))
+  ) {
+    return;
   }
 
   const event = await getEvent(tenantId, eventId);

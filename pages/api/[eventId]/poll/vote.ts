@@ -11,6 +11,7 @@ import {
 import { requireEventAccess } from "../../../../src/lib/eventAccess";
 import { generateInviteCode } from "../../../../src/lib/nanoid";
 import { notifyPollVote } from "../../../../src/lib/notify";
+import { rateLimit } from "../../../../src/lib/rateLimit";
 import { getSiteConfig, resolveAnonymousGuests, CastVoteSchema } from "../../../../src/models";
 import { authOptions } from "../../auth/[...nextauth]";
 
@@ -62,6 +63,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     ]);
 
     if (!event) return;
+    if (!(await rateLimit(req, res, { action: "vote", limit: 30, windowSeconds: 600, userId }))) {
+      return;
+    }
     if (!poll) return res.status(404).json({ message: "No date poll for this event" });
     if (poll.status === "locked") {
       return res.status(409).json({ message: "Voting is closed — the date is locked" });

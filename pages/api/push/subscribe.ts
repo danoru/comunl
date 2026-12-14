@@ -29,7 +29,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method === "DELETE") {
     const endpoint = typeof req.body?.endpoint === "string" ? req.body.endpoint : null;
     if (!endpoint) return res.status(400).json({ message: "endpoint required" });
-    await deletePushSubscription(tenantId, endpoint);
+    await deletePushSubscription(tenantId, endpoint, auth.userId);
     return res.status(200).json({ success: true });
   }
 

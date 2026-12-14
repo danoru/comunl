@@ -88,3 +88,8 @@ db.pageViews.createIndex({ tenantId: 1, path: 1, createdAt: -1 });
 // Retention: analytics rows self-delete after 180 days so the collection
 // can't grow without bound. Adjust the seconds value to change the window.
 db.pageViews.createIndex({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 180 });
+
+// ── rateLimits collection ─────────────────────────────────────────────────────
+// Counters for the in-app rate limiter (src/lib/rateLimit.ts). Lookups go by
+// _id, so this index is only housekeeping: it deletes counters once expired.
+db.rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
