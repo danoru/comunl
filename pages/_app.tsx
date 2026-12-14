@@ -2,7 +2,7 @@ import CssBaseline from "@mui/material/CssBaseline";
 import { ThemeProvider } from "@mui/material/styles";
 import { LocalizationProvider } from "@mui/x-date-pickers";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import type { AppProps } from "next/app";
+import App, { type AppContext, type AppProps } from "next/app";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import type { Session } from "next-auth";
@@ -85,3 +85,47 @@ export default function MyApp({ Component, pageProps }: AppPropsWithSession) {
     </SessionProvider>
   );
 }
+
+// Read the session on the server so the very first render already knows who
+// is signed in. Without this every page starts signed-out and flips once the
+// browser has fetched /api/auth/session — the "Sign In" flash.
+//
+// Only runs for the initial page load (there is a request); client-side
+// navigations keep the session the provider already holds. The session is
+// rebuilt from the sign-in token exactly as the `session` callback in
+// pages/api/auth/[...nextauth].ts does — keep the two in step.
+MyApp.getInitialProps = async (appContext: AppContext) => {
+  const appProps = await App.getInitialProps(appContext);
+  const { req } = appContext.ctx;
+  if (!req) return appProps;
+
+  let session: Session | null = null;
+  try {
+    const { getToken } = await import("next-auth/jwt");
+    const token = await getToken({
+      req: req as Parameters<typeof getToken>[0]["req"],
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+    if (token) {
+      const expires =
+        typeof token.exp === "number"
+          ? new Date(token.exp * 1000)
+          : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      session = {
+        user: {
+          name: token.name ?? null,
+          email: token.email ?? null,
+          image: token.picture ?? null,
+        },
+        expires: expires.toISOString(),
+        userId: token.userId,
+        isAdmin: token.isAdmin ?? false,
+      } as Session;
+    }
+  } catch {
+    // Leave it undefined: the provider falls back to fetching the session.
+    return appProps;
+  }
+
+  return { ...appProps, pageProps: { ...appProps.pageProps, session } };
+};

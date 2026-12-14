@@ -19,7 +19,8 @@ import { isMainSite, type SiteConfig } from "../../models";
 
 export default function MobileBottomNav({ siteConfig }: { siteConfig: SiteConfig }) {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
+  const sessionLoading = status === "loading";
   const isAdmin = (session as any)?.isAdmin ?? false;
   const canCreateEvents = isAdmin || siteConfig.allowPublicEventCreation;
   const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -83,11 +84,17 @@ export default function MobileBottomNav({ siteConfig }: { siteConfig: SiteConfig
               <PersonRoundedIcon />
             )
           }
-          label={session ? (session.user?.name?.split(" ")[0] ?? "Me") : "Sign in"}
+          label={
+            session
+              ? (session.user?.name?.split(" ")[0] ?? "Me")
+              : sessionLoading
+                ? "\u00a0"
+                : "Sign in"
+          }
           value="profile"
           onClick={(e) => {
             if (session) setAnchorEl(e.currentTarget);
-            else signIn("google");
+            else if (!sessionLoading) signIn("google");
           }}
         />
       </BottomNavigation>

@@ -21,7 +21,7 @@ import NotificationsBell from "./NotificationsBell";
 
 export default function Navbar({ siteConfig }: { siteConfig: SiteConfig }) {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const isAdmin = (session as any)?.isAdmin ?? false;
   const canCreateEvents = isAdmin || siteConfig.allowPublicEventCreation;
   const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -131,6 +131,18 @@ export default function Navbar({ siteConfig }: { siteConfig: SiteConfig }) {
                   </MenuItem>
                 </Menu>
               </>
+            ) : status === "loading" ? (
+              // Session not known yet: hold the avatar's space rather than
+              // flashing "Sign In" at someone who is signed in.
+              <Box
+                aria-hidden
+                sx={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: "50%",
+                  background: "rgba(255,255,255,0.12)",
+                }}
+              />
             ) : (
               <Button
                 size="small"
