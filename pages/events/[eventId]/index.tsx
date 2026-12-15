@@ -125,6 +125,16 @@ export default function EventDetailPage(props: EventDetailPageProps) {
         <Head>
           <title>{`${props.event.title} — ${getSiteConfig().name}`}</title>
         </Head>
+        {/* Link-preview crawlers carry no cookies, so a shared invite link to a
+            private event always lands here. Give them the event's own card
+            rather than the generic site one; the details stay behind the lock. */}
+        <OpenGraph
+          description="You're invited. Open the link to see the details and RSVP."
+          image={`/api/og/${props.event.id}`}
+          title={props.event.title}
+          type="article"
+          url={`/events/${props.event.id}`}
+        />
         <EventLocked eventId={props.event.id} eventTitle={props.event.title} />
       </>
     );
