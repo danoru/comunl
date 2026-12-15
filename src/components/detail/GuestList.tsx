@@ -185,6 +185,9 @@ interface RSVPBarProps {
   onRSVP: (guest: SerializedGuest) => void;
   onUpdated: (guest: SerializedGuest) => void;
   onCancelled: (guestId: string) => void;
+  // Compact single-row version, for when the bar is pinned to the bottom of
+  // the screen on a phone.
+  compact?: boolean;
 }
 
 interface EditRsvpDialogProps {
@@ -343,6 +346,7 @@ export function RSVPBar({
   onRSVP,
   onUpdated,
   onCancelled,
+  compact = false,
 }: RSVPBarProps) {
   const toast = useToast();
   const { data: session } = useSession();
@@ -481,21 +485,39 @@ export function RSVPBar({
       <Box
         sx={{
           background: tokens.navy,
-          borderRadius: "16px",
-          p: "16px 20px",
           display: "flex",
-          // With two buttons the text has no room beside them on a phone.
-          flexDirection: { xs: myGuest ? "column" : "row", sm: "row" },
-          alignItems: { xs: myGuest ? "stretch" : "center", sm: "center" },
           justifyContent: "space-between",
           gap: 1.5,
-          mb: 3.5,
+          ...(compact
+            ? {
+                borderRadius: "18px",
+                p: "10px 12px 10px 18px",
+                alignItems: "center",
+                boxShadow: "0 8px 28px rgba(26,31,58,0.35)",
+              }
+            : {
+                borderRadius: "16px",
+                p: "16px 20px",
+                // With two buttons the text has no room beside them on a phone.
+                flexDirection: { xs: myGuest ? "column" : "row", sm: "row" },
+                alignItems: { xs: myGuest ? "stretch" : "center", sm: "center" },
+                mb: 3.5,
+              }),
         }}
       >
-        <Box>
-          <Typography sx={{ color: "#fff", fontWeight: 600, fontSize: "1rem", mb: 0.25 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            sx={{
+              color: "#fff",
+              fontWeight: 600,
+              fontSize: compact ? "0.9375rem" : "1rem",
+              mb: 0.25,
+            }}
+          >
             {myGuest
-              ? `You're going · ${plusCount > 0 ? `you + ${plusCount}` : "just you"}`
+              ? compact
+                ? `You're going${plusCount > 0 ? ` +${plusCount}` : ""}`
+                : `You're going · ${plusCount > 0 ? `you + ${plusCount}` : "just you"}`
               : "Are you coming?"}
           </Typography>
           <Typography sx={{ color: "rgba(255,255,255,0.5)", fontSize: "0.8125rem" }}>
@@ -503,7 +525,9 @@ export function RSVPBar({
           </Typography>
         </Box>
         {myGuest ? (
-          <Box sx={{ display: "flex", gap: 1, flexShrink: 0, flexWrap: "wrap" }}>
+          <Box
+            sx={{ display: "flex", gap: 1, flexShrink: 0, flexWrap: compact ? "nowrap" : "wrap" }}
+          >
             <Button
               size="small"
               sx={{ whiteSpace: "nowrap" }}
@@ -522,7 +546,7 @@ export function RSVPBar({
               variant="outlined"
               onClick={() => setCancelOpen(true)}
             >
-              Can't make it
+              {compact ? "Can't go" : "Can't make it"}
             </Button>
           </Box>
         ) : (
@@ -531,7 +555,7 @@ export function RSVPBar({
             variant="contained"
             onClick={handleOpen}
           >
-            I'm Attending →
+            {compact ? "RSVP" : "I'm Attending →"}
           </Button>
         )}
       </Box>

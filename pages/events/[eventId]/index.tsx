@@ -1,8 +1,12 @@
+import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
+import PlaceRoundedIcon from "@mui/icons-material/PlaceRounded";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
 import Grid from "@mui/material/Grid";
+import type { Theme } from "@mui/material/styles";
 import Typography from "@mui/material/Typography";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import { parse as parseCookies } from "cookie";
 import dayjs from "dayjs";
 import type { GetServerSideProps } from "next";
@@ -38,6 +42,7 @@ import {
   getDatePollVotes,
   findOwnGuest,
   getOwnItemIds,
+  getUser,
 } from "../../../src/lib/db";
 import { hasEventAccess } from "../../../src/lib/eventAccess";
 import { readGuestToken } from "../../../src/lib/guestToken";
@@ -96,9 +101,16 @@ type EventDetailPageProps =
       datePollVotes: SerializedDatePollVote[];
       myGuest: SerializedGuest | null;
       myItemIds: string[];
+      hostNames: string[];
     };
 
 type UnlockedEventProps = Extract<EventDetailPageProps, { isLocked: false }>;
+
+// "Ana", "Ana and Ben", "Ana, Ben and Cy".
+function joinNames(names: string[]): string {
+  if (names.length <= 2) return names.join(" and ");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
 
 function pluralDays(n: number): string {
   return `${n} ${n === 1 ? "day" : "days"}`;
@@ -137,6 +149,7 @@ function EventDetail(props: UnlockedEventProps) {
     datePollVotes,
     myGuest: initialMyGuest,
     myItemIds: initialMyItemIds,
+    hostNames,
   } = props;
   const [items, setItems] = useState<SerializedItem[]>(initialItems);
   const [guests, setGuests] = useState<SerializedGuest[]>(initialGuests);
@@ -149,6 +162,7 @@ function EventDetail(props: UnlockedEventProps) {
   const regularComments = initialComments.filter((c) => c.kind !== "announcement");
   const [inviteVisible, setInviteVisible] = useState(showInvite);
   const [flyerFailed, setFlyerFailed] = useState(false);
+  const isPhone = useMediaQuery((theme: Theme) => theme.breakpoints.down("sm"));
   const [total, setTotal] = useState(guestCount);
   // The name this visitor RSVP'd with, so items they add are attributed to it.
   const [rsvpName, setRsvpName] = useState<string | undefined>(undefined);
@@ -197,46 +211,9 @@ function EventDetail(props: UnlockedEventProps) {
     setMyGuest(null);
   }
 
-  // With a flyer the page leads with one card (flyer + facts + note) under a
-  // slim banner; without one it keeps the tall banner and separate boxes.
+  // A flyer that loaded gets the left column on wide screens; otherwise the
+  // page is the same single column of title and facts.
   const hasFlyer = !!event.flyer && !flyerFailed;
-
-  const infoCells = (
-    <>
-      {isPolling ? (
-        <InfoCell accent icon="🗳️" label="Date" value="TBD — vote below" />
-      ) : (
-        <>
-          <InfoCell icon="📅" label="Date" value={humanDate} />
-          <InfoCell icon="🕔" label="Time" value={timeRange} />
-        </>
-      )}
-      <InfoCell
-        href={`https://maps.google.com/?q=${encodeURIComponent(event.location)}`}
-        icon="📍"
-        label="Location"
-        value={event.location.replace("--", " / ")}
-      />
-      {!isPast && !isPolling && (
-        <InfoCell
-          accent
-          icon="⏰"
-          label="Countdown"
-          value={daysAway <= 0 ? "Today!" : `${pluralDays(daysAway)} away`}
-        />
-      )}
-      {isPast && (
-        <InfoCell
-          icon="✅"
-          label="Status"
-          value={daysAway === 0 ? "Earlier today" : `${pluralDays(Math.abs(daysAway))} ago`}
-        />
-      )}
-      <Box sx={{ ml: "auto", alignSelf: "center" }}>
-        <ShareButton inviteCode={event.isPrivate ? event.inviteCode : null} title={event.title} />
-      </Box>
-    </>
-  );
 
   const descriptionText = (
     <Typography
@@ -250,6 +227,44 @@ function EventDetail(props: UnlockedEventProps) {
       {event.description}
     </Typography>
   );
+
+  const pillButton = {
+    color: tokens.navy,
+    background: "#fff",
+    border: `1.5px solid ${tokens.border}`,
+    borderRadius: 100,
+    px: 1.75,
+  };
+  const topBar = (
+    <Box sx={{ display: "flex", justifyContent: "space-between", mb: 2.5 }}>
+      <Button component="a" href="/events" size="small" sx={pillButton}>
+        ← Events
+      </Button>
+      {isEditor && (
+        <Link href={`/events/${event.id}/admin`} style={{ textDecoration: "none" }}>
+          <Button size="small" sx={pillButton}>
+            ⚙ Admin
+          </Button>
+        </Link>
+      )}
+    </Box>
+  );
+
+  const rsvpBar =
+    !isPast && !isPolling ? (
+      <RSVPBar
+        allowAnonymous={allowAnonymous}
+        compact={isPhone}
+        eventDate={shortDate}
+        eventId={event.id}
+        eventTitle={event.title}
+        myGuest={myGuest}
+        totalCount={total}
+        onCancelled={handleRsvpCancelled}
+        onRSVP={handleRSVP}
+        onUpdated={handleRsvpUpdated}
+      />
+    ) : null;
 
   return (
     <>
@@ -269,163 +284,133 @@ function EventDetail(props: UnlockedEventProps) {
         <EnvelopeOverlay eventTitle={event.title} onReveal={() => setInviteVisible(false)} />
       )}
 
+      {/* No banner: the page opens straight onto the poster (when there is
+          one) with the title beside it, their top edges level. On a phone the
+          two stack, poster first. */}
       <Box
         sx={{
-          height: hasFlyer ? { xs: 200, sm: 240 } : { xs: 300, sm: 380 },
-          position: "relative",
-          display: "flex",
-          alignItems: "flex-end",
-          overflow: "hidden",
-          background: `linear-gradient(135deg, ${tokens.navy} 0%, #2D1B4E 50%, ${tokens.orange} 100%)`,
+          maxWidth: hasFlyer ? { xs: 700, md: 940 } : 700,
+          mx: "auto",
+          px: { xs: 2.5, sm: 3 },
+          pt: 2.5,
         }}
       >
-        <Box
-          aria-hidden
-          sx={{
-            position: "absolute",
-            inset: 0,
-            background:
-              "linear-gradient(to top, rgba(26,31,58,0.95) 0%, rgba(26,31,58,0.4) 50%, rgba(26,31,58,0.1) 100%)",
-          }}
-        />
+        {topBar}
 
         <Box
           sx={{
-            position: "absolute",
-            top: 16,
-            left: 16,
-            right: 16,
-            display: "flex",
-            justifyContent: "space-between",
-            zIndex: 2,
+            display: "grid",
+            gridTemplateColumns: hasFlyer
+              ? { xs: "minmax(0, 1fr)", md: "minmax(0, 40%) minmax(0, 1fr)" }
+              : "minmax(0, 1fr)",
+            gap: { xs: 2.5, md: 4.5 },
+            alignItems: "start",
           }}
         >
-          <Button
-            component="a"
-            href="/events"
-            size="small"
-            sx={{
-              color: "rgba(255,255,255,0.9)",
-              background: "rgba(0,0,0,0.35)",
-              backdropFilter: "blur(8px)",
-              borderRadius: 100,
-            }}
-          >
-            ← Events
-          </Button>
-          {isEditor && (
-            <Link href={`/events/${event.id}/admin`} style={{ textDecoration: "none" }}>
-              <Button
-                size="small"
+          {hasFlyer && (
+            <Box sx={{ display: "flex", justifyContent: { xs: "center", md: "flex-start" } }}>
+              <EventFlyer
+                src={event.flyer}
+                title={event.title}
+                onFailed={() => setFlyerFailed(true)}
+              />
+            </Box>
+          )}
+
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              sx={{
+                fontSize: "clamp(30px, 6.4vw, 46px)",
+                color: tokens.navy,
+                // Trim the line box so the cap height lines up with the
+                // poster's top edge.
+                lineHeight: 1,
+                mb: 1,
+                overflowWrap: "break-word",
+                textWrap: "balance",
+              }}
+              variant="h1"
+            >
+              {event.title}
+            </Typography>
+
+            {hostNames.length > 0 && (
+              <Typography sx={{ color: tokens.muted, fontSize: "0.9375rem", mb: 2 }}>
+                Hosted by{" "}
+                <Box component="span" sx={{ color: tokens.navy, fontWeight: 600 }}>
+                  {joinNames(hostNames)}
+                </Box>
+              </Typography>
+            )}
+
+            <FactRow
+              icon={<CalendarMonthRoundedIcon fontSize="small" />}
+              primary={isPolling ? "Date to be decided" : humanDate}
+              secondary={
+                isPolling
+                  ? "Vote below"
+                  : `${timeRange} · ${
+                      isPast
+                        ? daysAway === 0
+                          ? "earlier today"
+                          : `${pluralDays(Math.abs(daysAway))} ago`
+                        : daysAway <= 0
+                          ? "today"
+                          : `in ${pluralDays(daysAway)}`
+                    }`
+              }
+              secondaryAccent={!isPast}
+            />
+            <FactRow
+              href={`https://maps.google.com/?q=${encodeURIComponent(event.location)}`}
+              icon={<PlaceRoundedIcon fontSize="small" />}
+              primary={event.location.replace("--", " / ")}
+              secondary="Open in Maps"
+            />
+
+            <Box sx={{ mt: 1.5 }}>
+              <ShareButton
+                inviteCode={event.isPrivate ? event.inviteCode : null}
+                title={event.title}
+              />
+            </Box>
+
+            {rsvpBar && (
+              // Pinned above the bottom nav on phones so a tall flyer can't
+              // push it out of reach; in the flow everywhere else.
+              <Box
                 sx={{
-                  color: "rgba(255,255,255,0.9)",
-                  background: "rgba(0,0,0,0.35)",
-                  backdropFilter: "blur(8px)",
-                  borderRadius: 100,
+                  position: { xs: "fixed", sm: "static" },
+                  left: 12,
+                  right: 12,
+                  bottom: "calc(68px + env(safe-area-inset-bottom, 0px))",
+                  zIndex: 90,
+                  mt: { sm: 2.5 },
                 }}
               >
-                ⚙ Admin
-              </Button>
-            </Link>
-          )}
-        </Box>
+                {rsvpBar}
+              </Box>
+            )}
 
-        <Box
-          sx={{
-            position: "relative",
-            zIndex: 2,
-            // Leave room for the invitation card that overlaps the banner.
-            p: hasFlyer
-              ? { xs: "0 20px 52px", sm: "0 32px 56px" }
-              : { xs: "0 20px 24px", sm: "0 32px 32px" },
-          }}
-        >
-          <Typography
-            sx={{
-              fontSize: "clamp(28px, 7vw, 52px)",
-              color: "#fff",
-              mb: hasFlyer ? 0 : 0.75,
-              lineHeight: 1,
-            }}
-            variant="h1"
-          >
-            {event.title}
-          </Typography>
-          {!hasFlyer && (
-            <Typography sx={{ color: "rgba(255,255,255,0.7)", fontSize: "0.9375rem" }}>
-              {event.location.replace("--", " / ")}
-            </Typography>
-          )}
-        </Box>
-      </Box>
-
-      <Box sx={{ maxWidth: 700, mx: "auto", px: { xs: 2.5, sm: 3 }, pb: 8 }}>
-        {hasFlyer ? (
-          // One invitation card: the whole flyer, then the facts, then the
-          // host's note. It overlaps the slim banner so the page reads as a
-          // single piece rather than a banner plus separate boxes.
-          <Box
-            sx={{
-              position: "relative",
-              zIndex: 3,
-              mt: "-36px",
-              mb: 2.5,
-              background: "#fff",
-              borderRadius: "20px",
-              overflow: "hidden",
-              border: `1.5px solid ${tokens.border}`,
-              boxShadow: "0 4px 18px rgba(26,31,58,0.12)",
-            }}
-          >
-            <EventFlyer
-              embedded
-              src={event.flyer}
-              title={event.title}
-              onFailed={() => setFlyerFailed(true)}
-            />
-            <Box sx={{ p: "16px 20px", display: "flex", flexWrap: "wrap", gap: "14px 32px" }}>
-              {infoCells}
-            </Box>
             {event.description && (
-              <Box sx={{ p: "14px 20px", borderTop: `1.5px solid ${tokens.border}` }}>
+              <Box sx={{ mt: 2.5, pt: 2, borderTop: `1.5px solid ${tokens.border}` }}>
                 {descriptionText}
               </Box>
             )}
           </Box>
-        ) : (
-          <>
-            <Box
-              sx={{
-                background: "#fff",
-                borderRadius: "20px",
-                p: "16px 20px",
-                my: 2.5,
-                border: `1.5px solid ${tokens.border}`,
-                boxShadow: "0 1px 4px rgba(26,31,58,0.06)",
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "14px 32px",
-              }}
-            >
-              {infoCells}
-            </Box>
+        </Box>
+      </Box>
 
-            {event.description && (
-              <Box
-                sx={{
-                  background: tokens.creamDark,
-                  borderRadius: "16px",
-                  p: "14px 18px",
-                  mb: 2.5,
-                  border: `1.5px solid ${tokens.border}`,
-                }}
-              >
-                {descriptionText}
-              </Box>
-            )}
-          </>
-        )}
-
+      <Box
+        sx={{
+          maxWidth: 700,
+          mx: "auto",
+          px: { xs: 2.5, sm: 3 },
+          pt: 1,
+          // Room for the pinned RSVP bar on phones.
+          pb: { xs: rsvpBar ? 18 : 8, sm: 8 },
+        }}
+      >
         <HostUpdates
           announcements={announcements}
           canPost={isEditor}
@@ -444,20 +429,6 @@ function EventDetail(props: UnlockedEventProps) {
             poll={datePoll}
             sessionName={session?.user?.name ?? null}
             sessionUserId={sessionUserId}
-          />
-        )}
-
-        {!isPast && !isPolling && (
-          <RSVPBar
-            allowAnonymous={allowAnonymous}
-            eventDate={shortDate}
-            eventId={event.id}
-            eventTitle={event.title}
-            myGuest={myGuest}
-            totalCount={total}
-            onCancelled={handleRsvpCancelled}
-            onRSVP={handleRSVP}
-            onUpdated={handleRsvpUpdated}
           />
         )}
 
@@ -577,6 +548,65 @@ function EventDetail(props: UnlockedEventProps) {
   );
 }
 
+// One fact (date, place) as plain text beside a small icon tile.
+function FactRow({
+  icon,
+  primary,
+  secondary,
+  href,
+  secondaryAccent,
+}: {
+  icon: React.ReactNode;
+  primary: string;
+  secondary: string;
+  href?: string;
+  secondaryAccent?: boolean;
+}) {
+  const body = (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, py: 0.875 }}>
+      <Box
+        aria-hidden
+        sx={{
+          width: 40,
+          height: 40,
+          flexShrink: 0,
+          borderRadius: "12px",
+          border: `1.5px solid ${tokens.border}`,
+          background: "#fff",
+          color: tokens.navy,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        {icon}
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography
+          sx={{ fontWeight: 600, fontSize: "0.9375rem", color: tokens.navy, lineHeight: 1.3 }}
+        >
+          {primary}
+        </Typography>
+        <Typography
+          sx={{
+            fontSize: "0.8125rem",
+            color: secondaryAccent ? tokens.orange : tokens.muted,
+            fontWeight: secondaryAccent ? 600 : 400,
+          }}
+        >
+          {secondary}
+        </Typography>
+      </Box>
+    </Box>
+  );
+  if (!href) return body;
+  return (
+    <a href={href} rel="noopener noreferrer" style={{ textDecoration: "none" }} target="_blank">
+      {body}
+    </a>
+  );
+}
+
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <Typography
@@ -591,62 +621,6 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
     >
       {children}
     </Typography>
-  );
-}
-
-function InfoCell({
-  icon,
-  label,
-  value,
-  href,
-  accent,
-}: {
-  icon: string;
-  label: string;
-  value: string;
-  href?: string;
-  accent?: boolean;
-}) {
-  const content = (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-      <Box sx={{ fontSize: "1.25rem", flexShrink: 0 }}>{icon}</Box>
-      <Box>
-        <Typography
-          sx={{
-            display: "block",
-            fontWeight: 700,
-            letterSpacing: "0.04em",
-            textTransform: "uppercase",
-            mb: 0.125,
-          }}
-          variant="caption"
-        >
-          {label}
-        </Typography>
-        <Typography
-          sx={{
-            fontSize: "0.875rem",
-            fontWeight: 600,
-            color: accent ? tokens.orange : tokens.navy,
-          }}
-        >
-          {value}
-        </Typography>
-      </Box>
-    </Box>
-  );
-  return href ? (
-    <Box
-      component="a"
-      href={href}
-      rel="noopener noreferrer"
-      sx={{ textDecoration: "none", "&:hover": { opacity: 0.8 } }}
-      target="_blank"
-    >
-      {content}
-    </Box>
-  ) : (
-    content
   );
 }
 
@@ -706,6 +680,7 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     dietaryAlerts,
     myGuest,
     myItemIds,
+    hostUsers,
   ] = await Promise.all([
     getItems(site.tenantId, eventId),
     getGuests(site.tenantId, eventId),
@@ -716,6 +691,13 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     event.isGuestOnly ? Promise.resolve([]) : getDietaryAlerts(site.tenantId, eventId),
     findOwnGuest(site.tenantId, eventId, viewerId, editToken),
     getOwnItemIds(site.tenantId, eventId, viewerId, editToken),
+    // The creator first, then co-hosts, for the "Hosted by" line.
+    Promise.all(
+      [...new Set([event.createdBy, ...(event.hosts ?? [])])]
+        .filter((id): id is string => !!id)
+        .slice(0, 8)
+        .map((id) => getUser(id).catch(() => null))
+    ),
   ]);
 
   const isPolling = event.dateStatus === "polling";
@@ -743,6 +725,7 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
       datePollVotes,
       myGuest: myGuest ?? null,
       myItemIds,
+      hostNames: hostUsers.map((u) => u?.name).filter((name): name is string => !!name),
     },
   };
 };

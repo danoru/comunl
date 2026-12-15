@@ -2,24 +2,20 @@ import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
 import Modal from "@mui/material/Modal";
-import Typography from "@mui/material/Typography";
 import React, { useState } from "react";
-
-import { tokens } from "../../styles/theme";
 
 interface EventFlyerProps {
   src: string;
   title: string;
-  // Rendered as the top of a larger card: no frame or spacing of its own.
-  embedded?: boolean;
-  // The image couldn't be loaded, so the page can fall back to its no-flyer layout.
+  // The image couldn't be loaded, so the page can lay itself out without it.
   onFailed?: () => void;
 }
 
-// The whole flyer, uncropped. The page banner only shows a darkened slice of
-// it, and flyers often carry details (dress code, parking, what to bring) that
-// appear nowhere else. Tapping it opens the image full-screen.
-export default function EventFlyer({ src, title, embedded, onFailed }: EventFlyerProps) {
+// The whole flyer, uncropped and unframed: a flyer brings its own edges, so it
+// only gets rounded corners and a shadow. Flyers often carry details (dress
+// code, parking, what to bring) that appear nowhere else; tapping it opens the
+// image full-screen.
+export default function EventFlyer({ src, title, onFailed }: EventFlyerProps) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -29,20 +25,7 @@ export default function EventFlyer({ src, title, embedded, onFailed }: EventFlye
     <>
       <ButtonBase
         aria-label={`View the full flyer for ${title}`}
-        sx={{
-          display: "block",
-          width: "100%",
-          background: tokens.creamDark,
-          ...(embedded
-            ? {}
-            : {
-                mb: 2.5,
-                borderRadius: "16px",
-                overflow: "hidden",
-                border: `1.5px solid ${tokens.border}`,
-                boxShadow: "0 1px 4px rgba(26,31,58,0.06)",
-              }),
-        }}
+        sx={{ display: "block", borderRadius: "14px" }}
         onClick={() => setOpen(true)}
       >
         <Box
@@ -51,27 +34,16 @@ export default function EventFlyer({ src, title, embedded, onFailed }: EventFlye
           src={src}
           sx={{
             display: "block",
-            width: "100%",
-            maxHeight: { xs: 460, sm: 560 },
-            objectFit: "contain",
+            maxWidth: "100%",
+            maxHeight: { xs: 460, md: 600 },
+            borderRadius: "14px",
+            boxShadow: "0 10px 30px rgba(26,31,58,0.22)",
           }}
           onError={() => {
             setFailed(true);
             onFailed?.();
           }}
         />
-        <Typography
-          sx={{
-            fontSize: "0.75rem",
-            fontWeight: 600,
-            color: tokens.muted,
-            py: 0.75,
-            borderTop: `1.5px solid ${tokens.border}`,
-            background: "#fff",
-          }}
-        >
-          Tap to view the full flyer
-        </Typography>
       </ButtonBase>
 
       <Modal open={open} onClose={() => setOpen(false)}>
