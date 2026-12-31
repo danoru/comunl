@@ -32,11 +32,12 @@ interface FoodSectionProps {
   category: ItemType;
   items: SerializedItem[];
   eventId: string;
-  // The RSVP name entered by an anonymous guest — used for attribution
+  // The name this visitor RSVP'd with: the default for "who's bringing it".
   guestName?: string;
-  // Ids of the items this viewer added; they can rename or remove those.
+  // Ids of the items this viewer added; they can rename, re-attribute or
+  // remove those.
   myItemIds: string[];
-  // Hosts and admins can edit anyone's items.
+  // Hosts and admins can edit anyone's items, including whose name is on them.
   isEditor: boolean;
   onItemAdded: (item: SerializedItem) => void;
   onItemUpdated: (item: SerializedItem) => void;
@@ -61,9 +62,14 @@ export default function FoodSection({
 
   const [adding, setAdding] = useState(false);
   const [value, setValue] = useState("");
+  const [who, setWho] = useState("");
   const [loading, setLoading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
+  const [editWho, setEditWho] = useState("");
+  // Whose name an item gets unless the visitor types another: the name they
+  // RSVP'd with, else their account's.
+  const defaultWho = guestName ?? session?.user?.name ?? "";
   const [savingEdit, setSavingEdit] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<SerializedItem | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -71,12 +77,21 @@ export default function FoodSection({
   function startEdit(item: SerializedItem) {
     setEditingId(item._id);
     setEditValue(item.item);
+    setEditWho(resolveItemAttribution(item) ?? "");
+  }
+
+  function toggleAdding() {
+    // Start each new item with the visitor's own name on it.
+    if (!adding) setWho(defaultWho);
+    setAdding((a) => !a);
   }
 
   async function handleSaveEdit(item: SerializedItem) {
     const trimmed = editValue.trim();
+    const name = editWho.trim();
     if (savingEdit) return;
-    if (!trimmed || trimmed === item.item) {
+    if (!trimmed) return;
+    if (trimmed === item.item && name === (resolveItemAttribution(item) ?? "")) {
       setEditingId(null);
       return;
     }
@@ -85,7 +100,7 @@ export default function FoodSection({
       const res = await fetch(`/api/${eventId}/items/${item._id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "edit", item: trimmed }),
+        body: JSON.stringify({ action: "edit", item: trimmed, guestName: name }),
       });
       if (!res.ok) {
         toast.error(await apiErrorMessage(res, "Couldn't update that item. Try again."));
@@ -122,7 +137,8 @@ export default function FoodSection({
 
   async function handleSubmit() {
     const trimmed = value.trim();
-    if (!trimmed || loading) return;
+    const name = who.trim();
+    if (!trimmed || !name || loading) return;
     setLoading(true);
 
     try {
@@ -132,8 +148,7 @@ export default function FoodSection({
         body: JSON.stringify({
           item: trimmed,
           itemType: category,
-          // Pass the guest's RSVP name for attribution if not signed in
-          guestName: session ? undefined : (guestName ?? "Guest"),
+          guestName: name,
         }),
       });
 
@@ -187,7 +202,7 @@ export default function FoodSection({
             color: adding ? tokens.muted : tokens.orange,
             "&:hover": { background: tokens.orangeGlow },
           }}
-          onClick={() => setAdding((a) => !a)}
+          onClick={toggleAdding}
         >
           {adding ? <CloseIcon sx={{ fontSize: 14 }} /> : <AddIcon sx={{ fontSize: 14 }} />}
         </IconButton>
@@ -210,16 +225,8 @@ export default function FoodSection({
               }}
             >
               {isEditing ? (
-                <TextField
-                  autoFocus
-                  fullWidth
-                  disabled={savingEdit}
-                  size="small"
-                  slotProps={{
-                    htmlInput: { "aria-label": `Rename ${item.item}`, maxLength: 120 },
-                  }}
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
+                <Box
+                  sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%", py: 0.5 }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -228,7 +235,46 @@ export default function FoodSection({
                       setEditingId(null);
                     }
                   }}
-                />
+                >
+                  <TextField
+                    autoFocus
+                    fullWidth
+                    disabled={savingEdit}
+                    label="Item"
+                    size="small"
+                    slotProps={{ htmlInput: { maxLength: 120 } }}
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                  />
+                  <TextField
+                    fullWidth
+                    disabled={savingEdit}
+                    label="Who's bringing it?"
+                    size="small"
+                    slotProps={{ htmlInput: { maxLength: 100 } }}
+                    value={editWho}
+                    onChange={(e) => setEditWho(e.target.value)}
+                  />
+                  <Box sx={{ display: "flex", gap: 1 }}>
+                    <Button
+                      disabled={savingEdit || !editValue.trim()}
+                      size="small"
+                      sx={{ borderRadius: 100, px: 2 }}
+                      variant="contained"
+                      onClick={() => handleSaveEdit(item)}
+                    >
+                      {savingEdit ? "Saving…" : "Save"}
+                    </Button>
+                    <Button
+                      disabled={savingEdit}
+                      size="small"
+                      sx={{ borderRadius: 100, color: tokens.muted }}
+                      onClick={() => setEditingId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </Box>
+                </Box>
               ) : (
                 <Typography sx={{ fontSize: "0.875rem", fontWeight: 500 }}>{item.item}</Typography>
               )}
@@ -283,8 +329,18 @@ export default function FoodSection({
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
           />
+          <TextField
+            fullWidth
+            label="Who's bringing it?"
+            placeholder="Your name"
+            size="small"
+            slotProps={{ htmlInput: { maxLength: 100 } }}
+            value={who}
+            onChange={(e) => setWho(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+          />
           <Button
-            disabled={loading || !value.trim()}
+            disabled={loading || !value.trim() || !who.trim()}
             size="small"
             sx={{ alignSelf: "flex-start", borderRadius: 100, px: 2 }}
             variant="contained"

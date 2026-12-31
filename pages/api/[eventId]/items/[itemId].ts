@@ -20,14 +20,17 @@ import { authOptions } from "../../auth/[...nextauth]";
 const EditItemSchema = z.object({
   action: z.literal("edit"),
   item: z.string().trim().min(1, "Item name is required").max(120),
+  // Who is bringing it. Left out, the name stays as it is; empty clears it.
+  guestName: z.string().trim().max(100).optional(),
 });
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { eventId, itemId } = req.query as { eventId: string; itemId: string };
   const { tenantId } = getSiteConfig();
 
-  // Rename something you're bringing: a host, or whoever added it (their
-  // account, or the browser that added it). No sign-in required for the latter.
+  // Rename something, or change whose name is on it: a host (for anyone's
+  // item), or whoever added it (their account, or the browser that added it).
+  // No sign-in required for the latter.
   if (req.method === "PATCH" && (req.body as { action?: string })?.action === "edit") {
     const parsed = EditItemSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -46,7 +49,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       (await itemOwnedBy(tenantId, eventId, itemId, userId, readGuestToken(req.cookies, eventId)));
     if (!allowed) return res.status(404).json({ message: "Item not found" });
 
-    await updateItem(tenantId, eventId, itemId, { item: parsed.data.item });
+    const { item: name, guestName } = parsed.data;
+    if (guestName === undefined) {
+      await updateItem(tenantId, eventId, itemId, { item: name });
+    } else if (guestName) {
+      // The older `submittedBy` field would otherwise still show for old items.
+      await updateItem(tenantId, eventId, itemId, { item: name, guestName }, ["submittedBy"]);
+    } else {
+      await updateItem(tenantId, eventId, itemId, { item: name }, ["guestName", "submittedBy"]);
+    }
     const refreshed = await getItem(tenantId, eventId, itemId);
     if (!refreshed) return res.status(404).json({ message: "Item not found" });
     return res.status(200).json(refreshed);

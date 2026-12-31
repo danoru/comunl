@@ -47,11 +47,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(201).json(item);
     }
 
-    let guestName = result.data.guestName ?? "Guest";
-    if (userId) {
-      const user = await getUser(userId);
-      guestName = user?.name ?? guestName;
-    }
+    // Whose name goes on it: the one typed in the form (a guest's own, or
+    // someone they're adding it for), else the account's, else "Guest".
+    let guestName = result.data.guestName?.trim() || "";
+    if (!guestName && userId) guestName = (await getUser(userId))?.name ?? "";
+    if (!guestName) guestName = "Guest";
 
     const item = await addItem(tenantId, eventId, {
       ...result.data,
