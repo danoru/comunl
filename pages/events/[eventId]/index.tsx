@@ -30,11 +30,11 @@ import EnvelopeOverlay from "../../../src/components/events/EnvelopeOverlay";
 import OpenGraph from "../../../src/components/OpenGraph";
 import { daysUntil, siteTime } from "../../../src/lib/dates";
 import {
+  claimGuestRows,
   getDietaryAlerts,
   getEvent,
   getItems,
   getGuests,
-  getGuestCount,
   getComments,
   getTenant,
   getPhotos,
@@ -43,12 +43,18 @@ import {
   findOwnGuest,
   getOwnItemIds,
   getUser,
+  hasPersonalInvite,
 } from "../../../src/lib/db";
 import { hasEventAccess } from "../../../src/lib/eventAccess";
-import { readGuestToken } from "../../../src/lib/guestToken";
+import { guestTokenCookie, isGuestToken, readGuestToken } from "../../../src/lib/guestToken";
 import { inviteCodeMatches, inviteCookies, inviteCookieName } from "../../../src/lib/invite";
 import { canEditEvent } from "../../../src/lib/permissions";
-import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
+import {
+  getSiteConfig,
+  isGoing,
+  resolveAnonymousGuests,
+  toPublicGuests,
+} from "../../../src/models";
 import type {
   SerializedEvent,
   SerializedItem,
@@ -93,7 +99,6 @@ type EventDetailPageProps =
       initialGuests: SerializedGuest[];
       initialComments: SerializedComment[];
       initialPhotos: SerializedComment[];
-      guestCount: number;
       allowAnonymous: boolean;
       showInvite: boolean;
       dietaryAlerts: string[];
@@ -151,7 +156,6 @@ function EventDetail(props: UnlockedEventProps) {
     initialGuests,
     initialComments,
     initialPhotos,
-    guestCount,
     allowAnonymous,
     showInvite,
     dietaryAlerts,
@@ -173,9 +177,19 @@ function EventDetail(props: UnlockedEventProps) {
   const [inviteVisible, setInviteVisible] = useState(showInvite);
   const [flyerFailed, setFlyerFailed] = useState(false);
   const isPhone = useMediaQuery((theme: Theme) => theme.breakpoints.down("sm"));
-  const [total, setTotal] = useState(guestCount);
+  // Headcount: people going, with their plus-ones. Maybes are told apart.
+  const total = guests.filter(isGoing).reduce((sum, g) => sum + g.totalCount, 0);
+  const maybeCount = guests
+    .filter((g) => g.status === "maybe")
+    .reduce((sum, g) => sum + g.totalCount, 0);
+  // Someone a host invited by name, opening their own link: the envelope is
+  // addressed to them until they answer.
+  const invitedName =
+    initialMyGuest?.personalInvite && initialMyGuest.status === "invited"
+      ? initialMyGuest.displayName
+      : null;
   // The name this visitor RSVP'd with, so items they add are attributed to it.
-  const [rsvpName, setRsvpName] = useState<string | undefined>(undefined);
+  const [rsvpName, setRsvpName] = useState<string | undefined>(initialMyGuest?.displayName);
   const { data: session } = useSession();
   const sessionUserId = ((session as any)?.userId as string | undefined) ?? null;
   const isEditor = canEditEvent(event, session);
@@ -199,25 +213,20 @@ function EventDetail(props: UnlockedEventProps) {
     (cat) => !expandedCats.has(cat) && !items.some((i) => i.itemType === cat)
   );
 
-  function handleRSVP(guest: SerializedGuest) {
-    setGuests((prev) => [...prev, guest]);
-    setTotal((prev) => prev + guest.totalCount);
-    setRsvpName(guest.displayName);
+  // A new RSVP, an answer to an invitation, or a change to either: the row is
+  // added to the list or replaces the one already there.
+  function handleRsvpSaved(guest: SerializedGuest) {
+    setGuests((prev) =>
+      prev.some((g) => g._id === guest._id)
+        ? prev.map((g) => (g._id === guest._id ? guest : g))
+        : [...prev, guest]
+    );
     setMyGuest(guest);
-  }
-
-  function handleRsvpUpdated(updated: SerializedGuest) {
-    const previous = guests.find((g) => g._id === updated._id) ?? myGuest;
-    setGuests((prev) => prev.map((g) => (g._id === updated._id ? updated : g)));
-    setTotal((prev) => prev - (previous?.totalCount ?? 0) + updated.totalCount);
-    setMyGuest(updated);
-    setRsvpName(updated.displayName);
+    setRsvpName(guest.displayName);
   }
 
   function handleRsvpCancelled(guestId: string) {
-    const removed = guests.find((g) => g._id === guestId) ?? myGuest;
     setGuests((prev) => prev.filter((g) => g._id !== guestId));
-    setTotal((prev) => Math.max(0, prev - (removed?.totalCount ?? 0)));
     setMyGuest(null);
   }
 
@@ -268,11 +277,12 @@ function EventDetail(props: UnlockedEventProps) {
         eventDate={shortDate}
         eventId={event.id}
         eventTitle={event.title}
+        maybeCount={maybeCount}
         myGuest={myGuest}
         totalCount={total}
         onCancelled={handleRsvpCancelled}
-        onRSVP={handleRSVP}
-        onUpdated={handleRsvpUpdated}
+        onRSVP={handleRsvpSaved}
+        onUpdated={handleRsvpSaved}
       />
     ) : null;
 
@@ -291,7 +301,16 @@ function EventDetail(props: UnlockedEventProps) {
       />
 
       {inviteVisible && (
-        <EnvelopeOverlay eventTitle={event.title} onReveal={() => setInviteVisible(false)} />
+        <EnvelopeOverlay
+          eventTitle={event.title}
+          guestName={invitedName}
+          onOpened={() => {
+            // Lets the host see their invitation was opened. Best-effort.
+            if (invitedName)
+              fetch(`/api/${event.id}/invite-open`, { method: "POST" }).catch(() => {});
+          }}
+          onReveal={() => setInviteVisible(false)}
+        />
       )}
 
       {/* No banner: the page opens straight onto the poster (when there is
@@ -442,10 +461,8 @@ function EventDetail(props: UnlockedEventProps) {
           />
         )}
 
-        <SectionTitle>
-          Guest List ({total} {total === 1 ? "person" : "people"})
-        </SectionTitle>
-        <GuestList guests={guests} totalCount={total} />
+        <SectionTitle>Guest List ({total} going)</SectionTitle>
+        <GuestList guests={guests} showAll={isEditor} />
 
         {!event.isGuestOnly && (
           <>
@@ -641,6 +658,29 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
   const event = await getEvent(site.tenantId, eventId);
   if (!event) return { notFound: true };
 
+  // ── Personal invite link (`?to=<token>`) ──────────────────────────────────
+  // A link a host made for one person by name. Opening it makes this browser
+  // the holder of that invitation (the same cookie an anonymous RSVP gets),
+  // then redirects so the token doesn't linger in the address bar or history.
+  if (typeof query.to === "string") {
+    const token = query.to;
+    if (isGuestToken(token) && (await hasPersonalInvite(site.tenantId, eventId, token))) {
+      // A host checking a link they made must not become its holder: the
+      // invitation would then be answered, and marked opened, as them.
+      const isHost = canEditEvent(event, await getServerSession(req, res, authOptions));
+      // A browser that already RSVP'd here by name keeps that RSVP.
+      const current = readGuestToken(req.cookies, eventId);
+      const keepCurrent =
+        !!current &&
+        current !== token &&
+        !!(await findOwnGuest(site.tenantId, eventId, undefined, current));
+      if (!isHost && !keepCurrent) {
+        res.setHeader("Set-Cookie", guestTokenCookie(eventId, token));
+      }
+    }
+    return { redirect: { destination: `/events/${eventId}?invite=true`, permanent: false } };
+  }
+
   // ── Private event access check ────────────────────────────────────────────
   if (event.isPrivate && event.inviteCode) {
     // Opened from an invite link: remember the unlock on this device, then
@@ -661,8 +701,14 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     } else {
       // Hosts and admins own the code, and signed-in guests already RSVP'd —
       // neither should be asked for it, on any device.
+      // A personal invite link gets its holder in too.
       const session = await getServerSession(req, res, authOptions);
-      hasAccess = await hasEventAccess(event, undefined, session);
+      hasAccess = await hasEventAccess(
+        event,
+        undefined,
+        session,
+        readGuestToken(req.cookies, eventId)
+      );
     }
 
     if (!hasAccess) {
@@ -679,13 +725,26 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
   // ── Full data fetch for unlocked events ───────────────────────────────────
   const session = await getServerSession(req, res, authOptions);
   const viewerId = ((session as any)?.userId as string | undefined) ?? undefined;
-  const editToken = readGuestToken(req.cookies, eventId);
+  const isEditor = canEditEvent(event, session);
+  // Hosts act through their account only: a guest token in a host's browser
+  // (from trying out someone's link) never stands in for them.
+  const editToken = isEditor ? undefined : readGuestToken(req.cookies, eventId);
+
+  // An RSVP this browser made by name before its owner signed in joins the
+  // account. Best-effort: the page must still load if it fails.
+  if (viewerId && editToken) {
+    try {
+      await claimGuestRows(site.tenantId, viewerId, [{ eventId, token: editToken }]);
+    } catch (err) {
+      console.warn("[event] claim failed:", err);
+    }
+  }
+
   const [
     initialItems,
     initialGuests,
     initialComments,
     initialPhotos,
-    guestCount,
     tenant,
     dietaryAlerts,
     myGuest,
@@ -696,7 +755,6 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
     getGuests(site.tenantId, eventId),
     getComments(site.tenantId, eventId),
     getPhotos(site.tenantId, eventId),
-    getGuestCount(site.tenantId, eventId),
     getTenant(site.tenantId),
     event.isGuestOnly ? Promise.resolve([]) : getDietaryAlerts(site.tenantId, eventId),
     findOwnGuest(site.tenantId, eventId, viewerId, editToken),
@@ -724,10 +782,11 @@ export const getServerSideProps: GetServerSideProps = async ({ params, req, res,
       isLocked: false,
       event,
       initialItems,
-      initialGuests,
+      // Who was invited and who said no is for the hosts; everyone else sees
+      // who's going and who's a maybe.
+      initialGuests: isEditor ? initialGuests : toPublicGuests(initialGuests),
       initialPhotos,
       initialComments,
-      guestCount,
       allowAnonymous,
       showInvite: query?.invite === "true",
       dietaryAlerts,

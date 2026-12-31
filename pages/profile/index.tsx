@@ -448,8 +448,18 @@ export default function ProfilePage() {
                     {(rsvp as any).eventTitle ?? rsvp.eventId}
                   </Typography>
                   <Typography sx={{ color: tokens.muted }} variant="caption">
-                    RSVP'd {siteTime(rsvp.createdAt).format("MMM D, YYYY")}
-                    {rsvp.totalCount > 1 && ` · +${rsvp.totalCount - 1} guests`}
+                    {rsvp.status === "invited"
+                      ? "Invited · waiting for your answer"
+                      : `${
+                          rsvp.status === "maybe"
+                            ? "Maybe"
+                            : rsvp.status === "declined"
+                              ? "Can't make it"
+                              : "Going"
+                        } · RSVP'd ${siteTime(rsvp.createdAt).format("MMM D, YYYY")}`}
+                    {rsvp.status !== "declined" &&
+                      rsvp.totalCount > 1 &&
+                      ` · +${rsvp.totalCount - 1} guests`}
                   </Typography>
                 </Box>
                 <Link href={`/events/${rsvp.eventId}`} style={{ textDecoration: "none" }}>

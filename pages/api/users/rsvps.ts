@@ -1,7 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 
-import { getDb } from "../../../src/lib/db";
+import { claimGuestRows, getDb } from "../../../src/lib/db";
+import { readAllGuestTokens } from "../../../src/lib/guestToken";
 import { getSiteConfig } from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
@@ -18,6 +19,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   const { tenantId } = getSiteConfig();
   const db = await getDb();
+
+  // RSVPs this browser made by name before signing in join the account first,
+  // so they show up in the history below. Best-effort.
+  try {
+    await claimGuestRows(tenantId, userId, readAllGuestTokens(req.cookies));
+  } catch (err) {
+    console.warn("[rsvps] claim failed:", err);
+  }
 
   const rsvps = await db
     .collection("guests")
@@ -51,6 +60,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       {
         $project: {
           eventData: 0,
+          editToken: 0,
         },
       },
     ])

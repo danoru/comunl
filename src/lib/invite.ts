@@ -40,6 +40,14 @@ export function inviteCodeMatches(event: { inviteCode: string | null }, code?: s
   );
 }
 
+// A link for one named guest (`?to=<token>`): opening it makes that browser the
+// holder of their invitation. See the event page's getServerSideProps.
+export function personalInviteUrl(origin: string, eventId: string, token: string): string {
+  const url = new URL(`/events/${eventId}`, origin);
+  url.searchParams.set("to", token);
+  return url.toString();
+}
+
 export function inviteUrl(
   origin: string,
   event: { id: string; isPrivate: boolean; inviteCode: string | null }

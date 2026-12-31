@@ -23,6 +23,36 @@ export function readGuestToken(
   return value && TOKEN_RE.test(value) ? value : undefined;
 }
 
+export function isGuestToken(value: unknown): value is string {
+  return typeof value === "string" && TOKEN_RE.test(value);
+}
+
+export function newGuestToken(): string {
+  return randomBytes(18).toString("base64url");
+}
+
+// Set-Cookie value that makes this browser the holder of `token` for the event.
+export function guestTokenCookie(eventId: string, token: string): string {
+  return serialize(guestTokenCookieName(eventId), token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 60 * 60 * 24 * 180,
+    path: "/",
+  });
+}
+
+// Every event this browser holds a guest token for.
+export function readAllGuestTokens(
+  cookies: Partial<Record<string, string>>
+): { eventId: string; token: string }[] {
+  return Object.entries(cookies).flatMap(([name, value]) =>
+    name.startsWith("guest_") && isGuestToken(value)
+      ? [{ eventId: name.slice("guest_".length), token: value }]
+      : []
+  );
+}
+
 // Returns this browser's token for the event, issuing the cookie if needed.
 export function ensureGuestToken(
   req: NextApiRequest,
@@ -32,14 +62,8 @@ export function ensureGuestToken(
   const existing = readGuestToken(req.cookies, eventId);
   if (existing) return existing;
 
-  const token = randomBytes(18).toString("base64url");
-  const cookie = serialize(guestTokenCookieName(eventId), token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 60 * 60 * 24 * 180,
-    path: "/",
-  });
+  const token = newGuestToken();
+  const cookie = guestTokenCookie(eventId, token);
   const current = res.getHeader("Set-Cookie");
   const others = Array.isArray(current) ? current : current ? [String(current)] : [];
   res.setHeader("Set-Cookie", [...others, cookie]);

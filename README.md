@@ -46,7 +46,8 @@ Cody.party became the first branded tenant and Comunl became the public main sit
 |     | Feature                    | Details                                                                                                                        |
 | --- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | 💌  | **Animated invitations**   | Shared links open with a wax-seal envelope animation: the seal cracks, the flap folds back in 3D and the letter slides out     |
-| ✅  | **No-app RSVPs**           | Guests RSVP with just a name (plus +1s), or sign in with Google to keep their history; anonymous RSVPs are a per-event policy  |
+| ✅  | **No-app RSVPs**           | Guests answer going / maybe / can't with just a name (plus +1s), or sign in with Google to keep their history                  |
+| ✉️  | **Invitations**            | Hosts invite members in the app, or make a link for one person by name; it opens addressed to them and shows who has answered  |
 | 🥘  | **Potluck sign-ups**       | Mains, sides, snacks, desserts, drinks and supplies, with attribution and host recommendations / wishlist                      |
 | 🥜  | **Dietary heads-ups**      | Guests' dietary preferences show up as a heads-up in the potluck section, so people know what to bring                         |
 | 🗳️  | **Date polls**             | Hosts propose up to 10 dates; guests vote yes / if-need-be / no, then the host locks one in and voters get notified            |

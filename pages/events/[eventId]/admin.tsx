@@ -1,6 +1,7 @@
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
+import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import {
@@ -17,8 +18,11 @@ import {
   FormControlLabel,
   IconButton,
   InputAdornment,
+  MenuItem,
   Switch,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -36,22 +40,41 @@ import ImageUploadButton from "../../../src/components/ImageUploadButton";
 import { apiErrorMessage, useToast } from "../../../src/components/Toast";
 import { adminGuard, getSession } from "../../../src/lib/auth";
 import { SITE_TIMEZONE, siteTime } from "../../../src/lib/dates";
-import { getEvent, getGuests, getItems } from "../../../src/lib/db";
+import { getEvent, getGuests, getItems, getPersonalInviteTokens } from "../../../src/lib/db";
 import type { GuestSuggestion } from "../../../src/lib/db";
 import { IMAGE_URL_HINT, isAllowedImageUrl } from "../../../src/lib/images";
-import { inviteUrl } from "../../../src/lib/invite";
+import { inviteUrl, personalInviteUrl } from "../../../src/lib/invite";
 import { canEditEvent } from "../../../src/lib/permissions";
-import { getSiteConfig } from "../../../src/models";
-import type { SerializedEvent, SerializedGuest, SerializedItem } from "../../../src/models";
+import { getSiteConfig, isGoing } from "../../../src/models";
+import type {
+  GuestStatus,
+  SerializedEvent,
+  SerializedGuest,
+  SerializedItem,
+} from "../../../src/models";
 import { tokens } from "../../../src/styles/theme";
 
 interface AdminPageProps {
   event: SerializedEvent;
   initialGuests: SerializedGuest[];
   initialItems: SerializedItem[];
+  // Guest id → the token in that guest's personal invite link.
+  initialInviteTokens: Record<string, string>;
 }
 
-export default function AdminPage({ event, initialGuests, initialItems }: AdminPageProps) {
+const STATUS_LABELS: Record<GuestStatus, string> = {
+  going: "Going",
+  maybe: "Maybe",
+  declined: "Can't make it",
+  invited: "Invited, no reply yet",
+};
+
+export default function AdminPage({
+  event,
+  initialGuests,
+  initialItems,
+  initialInviteTokens,
+}: AdminPageProps) {
   const router = useRouter();
   const toast = useToast();
 
@@ -89,7 +112,17 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const highlightedRef = React.useRef(false);
   const [newGuestPlus, setNewGuestPlus] = React.useState(0);
   const [addingGuest, setAddingGuest] = React.useState(false);
-  const headcount = guests.reduce((sum, g) => sum + (g.totalCount ?? 1), 0);
+  // "invite": they answer for themselves. "going": the host already knows
+  // they're coming and puts them straight on the list.
+  const [addMode, setAddMode] = React.useState<"invite" | "going">("invite");
+  const [inviteTokens, setInviteTokens] =
+    React.useState<Record<string, string>>(initialInviteTokens);
+  const [copiedGuestId, setCopiedGuestId] = React.useState<string | null>(null);
+  const headcount = guests.filter(isGoing).reduce((sum, g) => sum + (g.totalCount ?? 1), 0);
+  const goingGuests = guests.filter((g) => g.status === "going");
+  const maybeGuests = guests.filter((g) => g.status === "maybe");
+  const declinedGuests = guests.filter((g) => g.status === "declined");
+  const invitedGuests = guests.filter((g) => g.status === "invited");
   const [newRec, setNewRec] = React.useState("");
   const [addingRec, setAddingRec] = React.useState(false);
 
@@ -103,6 +136,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
   const [editingGuest, setEditingGuest] = React.useState<SerializedGuest | null>(null);
   const [editName, setEditName] = React.useState("");
   const [editPlus, setEditPlus] = React.useState(0);
+  const [editStatus, setEditStatus] = React.useState<GuestStatus>("going");
   const [savingGuest, setSavingGuest] = React.useState(false);
 
   const [deleteOpen, setDeleteOpen] = React.useState(false);
@@ -257,6 +291,7 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
     const member = selectedMember;
     const name = member ? member.name : newGuest.trim();
     if (!name || addingGuest) return;
+    const invite = addMode === "invite";
     setAddingGuest(true);
     try {
       const res = await fetch(`/api/${event.id}/rsvp`, {
@@ -264,8 +299,9 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           displayName: name,
-          additionalGuests: Array.from({ length: newGuestPlus }, () => ({})),
+          additionalGuests: invite ? [] : Array.from({ length: newGuestPlus }, () => ({})),
           addedByHost: true,
+          invite,
           ...(member ? { userId: member.userId } : {}),
         }),
       });
@@ -273,12 +309,20 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         toast.error(await apiErrorMessage(res, "Couldn't add that guest. Try again."));
         return;
       }
-      const guest: SerializedGuest = await res.json();
+      const { inviteToken, ...guest }: SerializedGuest & { inviteToken?: string } =
+        await res.json();
       setGuests((prev) => [...prev, guest]);
+      if (inviteToken) setInviteTokens((prev) => ({ ...prev, [guest._id]: inviteToken }));
       setNewGuest("");
       setSelectedMember(null);
       setNewGuestPlus(0);
-      toast.success(`Added ${name}`);
+      toast.success(
+        !invite
+          ? `Added ${name}`
+          : member
+            ? `Invited ${name} — they've been notified`
+            : `Invited ${name} — copy their link below and send it to them`
+      );
     } catch {
       toast.error("Couldn't add that guest. Try again.");
     } finally {
@@ -290,6 +334,22 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
     setEditingGuest(guest);
     setEditName(guest.displayName);
     setEditPlus(guest.additionalGuests?.length ?? 0);
+    setEditStatus(guest.status);
+  }
+
+  async function copyInviteLink(guest: SerializedGuest) {
+    const token = inviteTokens[guest._id];
+    if (!token) return;
+    try {
+      await navigator.clipboard.writeText(
+        personalInviteUrl(window.location.origin, event.id, token)
+      );
+      setCopiedGuestId(guest._id);
+      setTimeout(() => setCopiedGuestId((id) => (id === guest._id ? null : id)), 1500);
+      toast.success(`Link for ${guest.displayName} copied`);
+    } catch {
+      toast.error("Couldn't copy the link. Try again.");
+    }
   }
 
   async function handleSaveGuest() {
@@ -305,10 +365,15 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         body: JSON.stringify({
           guestId: editingGuest._id,
           displayName: name,
+          // An invitation stays one until the host (or the guest) answers it.
+          ...(editStatus !== "invited" ? { status: editStatus } : {}),
           // Keep existing plus-one names; extra slots are added or dropped at the end.
-          additionalGuests: Array.from({ length: editPlus }, (_, i) => ({
-            name: existing[i]?.name,
-          })),
+          additionalGuests: Array.from(
+            { length: countsPlusOnes(editStatus) ? editPlus : 0 },
+            (_, i) => ({
+              name: existing[i]?.name,
+            })
+          ),
         }),
       });
       if (!res.ok) {
@@ -753,9 +818,26 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
           sx={{ color: tokens.muted, mt: -1, mb: 1.5, display: "block" }}
           variant="caption"
         >
-          Add people yourself: pick someone who&apos;s been to your events before and they&apos;ll
-          be notified, or type a name for anyone without an account.
+          {addMode === "invite"
+            ? "Invite people to answer for themselves. Someone with an account is notified in the app; for anyone else, type a name and you get a link made just for them to send however you like."
+            : "Put someone straight on the list as going. Someone with an account is notified; a typed name is for anyone who won't use the site."}
         </Typography>
+
+        <ToggleButtonGroup
+          exclusive
+          aria-label="How to add this guest"
+          size="small"
+          sx={{ mb: 1.5 }}
+          value={addMode}
+          onChange={(_, next: "invite" | "going" | null) => next && setAddMode(next)}
+        >
+          <ToggleButton sx={{ textTransform: "none", px: 2 }} value="invite">
+            Invite
+          </ToggleButton>
+          <ToggleButton sx={{ textTransform: "none", px: 2 }} value="going">
+            Already coming
+          </ToggleButton>
+        </ToggleButtonGroup>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1.5, alignItems: "flex-start" }}>
           <Autocomplete<GuestSuggestion, false, false, true>
@@ -772,7 +854,9 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
                 {...params}
                 helperText={
                   selectedMember
-                    ? "Has an account — they'll be notified when you add them"
+                    ? addMode === "invite"
+                      ? "Has an account — they'll get an invitation to answer"
+                      : "Has an account — they'll be notified when you add them"
                     : undefined
                 }
                 inputProps={{ ...params.inputProps, maxLength: 100 }}
@@ -797,8 +881,14 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
                     {option.name}
                   </Typography>
                   <Typography noWrap sx={{ color: tokens.muted }} variant="caption">
-                    {option.handle ? `@${option.handle} · ` : ""}came to{" "}
-                    {option.events === 1 ? "1 of your events" : `${option.events} of your events`}
+                    {option.handle ? `@${option.handle} · ` : ""}
+                    {option.events === 0
+                      ? "friend"
+                      : `came to ${
+                          option.events === 1
+                            ? "1 of your events"
+                            : `${option.events} of your events`
+                        }`}
                   </Typography>
                 </Box>
               </Box>
@@ -841,18 +931,20 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             }}
             onOpen={() => setSuggestOpen(true)}
           />
-          <TextField
-            disabled={addingGuest}
-            label="Plus-ones"
-            size="small"
-            slotProps={{ htmlInput: { min: 0, max: 20, inputMode: "numeric" } }}
-            sx={{ width: { xs: "auto", sm: 110 }, flex: { xs: "1 1 0", sm: "0 0 auto" } }}
-            type="number"
-            value={newGuestPlus}
-            onChange={(e) =>
-              setNewGuestPlus(Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))))
-            }
-          />
+          {addMode === "going" && (
+            <TextField
+              disabled={addingGuest}
+              label="Plus-ones"
+              size="small"
+              slotProps={{ htmlInput: { min: 0, max: 20, inputMode: "numeric" } }}
+              sx={{ width: { xs: "auto", sm: 110 }, flex: { xs: "1 1 0", sm: "0 0 auto" } }}
+              type="number"
+              value={newGuestPlus}
+              onChange={(e) =>
+                setNewGuestPlus(Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))))
+              }
+            />
+          )}
           <Button
             disabled={addingGuest || (!selectedMember && !newGuest.trim())}
             startIcon={<AddRoundedIcon />}
@@ -860,39 +952,134 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             variant="outlined"
             onClick={handleAddGuest}
           >
-            Add
+            {addMode === "invite" ? "Invite" : "Add"}
           </Button>
         </Box>
 
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 4 }}>
-          {guests.length === 0 && (
-            <Typography sx={{ color: tokens.muted, fontStyle: "italic" }} variant="caption">
-              No guests yet
-            </Typography>
-          )}
-          {guests.map((guest) => (
-            <Chip
-              key={guest._id}
-              icon={
-                guest.userId ? (
-                  <PersonRoundedIcon sx={{ color: `${tokens.muted} !important`, fontSize: 16 }} />
-                ) : undefined
-              }
-              label={
-                guest.totalCount > 1
-                  ? `${guest.displayName} +${guest.totalCount - 1}`
-                  : guest.displayName
-              }
+        {guests.length === 0 && (
+          <Typography
+            sx={{ color: tokens.muted, fontStyle: "italic", display: "block", mb: 4 }}
+            variant="caption"
+          >
+            No guests yet
+          </Typography>
+        )}
+
+        {invitedGuests.length > 0 && (
+          <Box sx={{ mb: 2.5 }}>
+            <GuestGroupLabel>Invited, no reply yet ({invitedGuests.length})</GuestGroupLabel>
+            <Box
               sx={{
                 background: "#fff",
                 border: `1.5px solid ${tokens.border}`,
-                fontWeight: 500,
+                borderRadius: "14px",
+                overflow: "hidden",
               }}
-              onClick={() => openGuestEditor(guest)}
-              onDelete={() => setPendingRemoval({ kind: "guest", guest })}
-            />
-          ))}
-        </Box>
+            >
+              {invitedGuests.map((guest, i) => {
+                const hasLink = !!inviteTokens[guest._id];
+                return (
+                  <Box
+                    key={guest._id}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1,
+                      px: 1.75,
+                      py: 1,
+                      borderTop: i === 0 ? "none" : `1px solid ${tokens.border}`,
+                    }}
+                  >
+                    <Box
+                      sx={{ flex: 1, minWidth: 0, cursor: "pointer" }}
+                      onClick={() => openGuestEditor(guest)}
+                    >
+                      <Typography noWrap sx={{ fontWeight: 600, fontSize: "0.9375rem" }}>
+                        {guest.displayName}
+                      </Typography>
+                      <Typography noWrap sx={{ color: tokens.muted }} variant="caption">
+                        {guest.userId
+                          ? "Has an account · notified in the app"
+                          : guest.openedAt
+                            ? `Opened their invitation ${siteTime(guest.openedAt).format("MMM D")}`
+                            : "Link not opened yet"}
+                      </Typography>
+                    </Box>
+                    {hasLink && (
+                      <Button
+                        size="small"
+                        startIcon={<LinkRoundedIcon />}
+                        sx={{
+                          borderRadius: 100,
+                          borderColor: tokens.border,
+                          color: tokens.navy,
+                          flexShrink: 0,
+                          whiteSpace: "nowrap",
+                        }}
+                        variant="outlined"
+                        onClick={() => copyInviteLink(guest)}
+                      >
+                        {copiedGuestId === guest._id ? "Copied" : "Copy link"}
+                      </Button>
+                    )}
+                    <IconButton
+                      aria-label={`Remove ${guest.displayName}`}
+                      size="small"
+                      onClick={() => setPendingRemoval({ kind: "guest", guest })}
+                    >
+                      <DeleteOutlineRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Box>
+                );
+              })}
+            </Box>
+          </Box>
+        )}
+
+        {(
+          [
+            ["Going", goingGuests],
+            ["Maybe", maybeGuests],
+            ["Can't make it", declinedGuests],
+          ] as const
+        ).map(([label, list]) =>
+          list.length === 0 ? null : (
+            <Box key={label} sx={{ mb: 2.5 }}>
+              <GuestGroupLabel>
+                {label} ({list.length})
+              </GuestGroupLabel>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+                {list.map((guest) => (
+                  <Tooltip key={guest._id} arrow placement="top" title={guest.note ?? ""}>
+                    <Chip
+                      icon={
+                        guest.userId ? (
+                          <PersonRoundedIcon
+                            sx={{ color: `${tokens.muted} !important`, fontSize: 16 }}
+                          />
+                        ) : undefined
+                      }
+                      label={
+                        (guest.totalCount > 1
+                          ? `${guest.displayName} +${guest.totalCount - 1}`
+                          : guest.displayName) + (guest.note ? " 💬" : "")
+                      }
+                      sx={{
+                        background: "#fff",
+                        border: `1.5px solid ${tokens.border}`,
+                        fontWeight: 500,
+                      }}
+                      onClick={() => openGuestEditor(guest)}
+                      onDelete={() => setPendingRemoval({ kind: "guest", guest })}
+                    />
+                  </Tooltip>
+                ))}
+              </Box>
+            </Box>
+          )
+        )}
+
+        <Box sx={{ mb: 4 }} />
 
         {(["main", "side", "snack", "dessert", "drink", "supply"] as const).map((cat) => {
           const catItems = items.filter((i) => i.itemType === cat);
@@ -915,7 +1102,11 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
                 {catItems.map((item) => (
                   <Chip
                     key={item._id}
-                    label={item.submittedBy ? `${item.item} (${item.submittedBy})` : item.item}
+                    label={
+                      (item.guestName ?? item.submittedBy)
+                        ? `${item.item} (${item.guestName ?? item.submittedBy})`
+                        : item.item
+                    }
                     sx={{
                       background: "#fff",
                       border: `1.5px solid ${tokens.border}`,
@@ -1003,15 +1194,44 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
             />
             <TextField
               fullWidth
+              select
               disabled={savingGuest}
-              label="Plus-ones"
-              slotProps={{ htmlInput: { min: 0, max: 20, inputMode: "numeric" } }}
-              type="number"
-              value={editPlus}
-              onChange={(e) =>
-                setEditPlus(Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))))
+              helperText={
+                editingGuest?.status === "invited"
+                  ? "Change this if they've told you their answer another way."
+                  : undefined
               }
-            />
+              label="Answer"
+              value={editStatus}
+              onChange={(e) => setEditStatus(e.target.value as GuestStatus)}
+            >
+              {(["going", "maybe", "declined"] as const).map((status) => (
+                <MenuItem key={status} value={status}>
+                  {STATUS_LABELS[status]}
+                </MenuItem>
+              ))}
+              {editingGuest?.status === "invited" && (
+                <MenuItem value="invited">{STATUS_LABELS.invited}</MenuItem>
+              )}
+            </TextField>
+            {countsPlusOnes(editStatus) && (
+              <TextField
+                fullWidth
+                disabled={savingGuest}
+                label="Plus-ones"
+                slotProps={{ htmlInput: { min: 0, max: 20, inputMode: "numeric" } }}
+                type="number"
+                value={editPlus}
+                onChange={(e) =>
+                  setEditPlus(Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))))
+                }
+              />
+            )}
+            {editingGuest?.note && (
+              <Typography sx={{ color: tokens.muted }} variant="body2">
+                Their note: “{editingGuest.note}”
+              </Typography>
+            )}
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -1075,7 +1295,8 @@ export default function AdminPage({ event, initialGuests, initialItems }: AdminP
         <DialogContent>
           <Typography>
             The current link and code stop working right away. Guests who RSVP&apos;d while signed
-            in keep access; anyone else will need the new link.
+            in keep access, and so do the personal links you made for people by name; anyone else
+            will need the new link.
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
@@ -1104,6 +1325,29 @@ function removalTitle(
   if (pending.kind === "item") return `Remove "${pending.item.item}"?`;
   const { displayName, totalCount } = pending.guest;
   return `Remove ${displayName}${totalCount > 1 ? ` +${totalCount - 1}` : ""} from the guest list?`;
+}
+
+// Plus-ones only mean something for people who are, or may be, coming.
+function countsPlusOnes(status: GuestStatus): boolean {
+  return status === "going" || status === "maybe";
+}
+
+function GuestGroupLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <Typography
+      sx={{
+        color: tokens.muted,
+        display: "block",
+        fontWeight: 700,
+        letterSpacing: "0.04em",
+        mb: 1,
+        textTransform: "uppercase",
+      }}
+      variant="caption"
+    >
+      {children}
+    </Typography>
+  );
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -1210,10 +1454,11 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
     if (!canEditEvent(event, session)) return guard;
   }
 
-  const [initialGuests, initialItems] = await Promise.all([
+  const [initialGuests, initialItems, initialInviteTokens] = await Promise.all([
     getGuests(site.tenantId, eventId),
     getItems(site.tenantId, eventId),
+    getPersonalInviteTokens(site.tenantId, eventId),
   ]);
 
-  return { props: { event, initialGuests, initialItems } };
+  return { props: { event, initialGuests, initialItems, initialInviteTokens } };
 };

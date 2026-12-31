@@ -6,7 +6,9 @@ import {
   getGuests,
   addGuest,
   addGuestOnce,
+  findOwnGuest,
   getExistingRSVP,
+  getMutualIds,
   getUser,
   hasAttendedHostEvents,
   guestOwnedBy,
@@ -16,11 +18,17 @@ import {
   getTenant,
 } from "../../../src/lib/db";
 import { requireEventAccess } from "../../../src/lib/eventAccess";
-import { ensureGuestToken, readGuestToken } from "../../../src/lib/guestToken";
-import { notifyAddedToEvent } from "../../../src/lib/notify";
+import { ensureGuestToken, newGuestToken, readGuestToken } from "../../../src/lib/guestToken";
+import { notifyAddedToEvent, notifyEventInvite } from "../../../src/lib/notify";
 import { canEditEvent } from "../../../src/lib/permissions";
 import { rateLimit } from "../../../src/lib/rateLimit";
-import { getSiteConfig, resolveAnonymousGuests } from "../../../src/models";
+import {
+  getSiteConfig,
+  isMainSite,
+  resolveAnonymousGuests,
+  RsvpAnswerSchema,
+  toPublicGuests,
+} from "../../../src/models";
 import { authOptions } from "../auth/[...nextauth]";
 
 const CreateRSVPSchema = z.object({
@@ -29,8 +37,14 @@ const CreateRSVPSchema = z.object({
     .array(z.object({ name: z.string().max(100).optional() }))
     .max(20)
     .default([]),
+  // The guest's answer. Left out, it's a plain "going".
+  status: RsvpAnswerSchema.default("going"),
+  note: z.string().trim().max(200).optional(),
   // Hosts only: add someone who is coming but won't RSVP on the site themselves.
   addedByHost: z.boolean().optional(),
+  // With addedByHost: invite them instead of marking them as going. A member
+  // is notified and answers in the app; a name gets a link of their own.
+  invite: z.boolean().optional(),
   // With addedByHost: put an existing member on the list (so they get the
   // event's notifications) instead of a name with no account behind it.
   userId: z.string().min(1).max(100).optional(),
@@ -43,18 +57,23 @@ const UpdateRSVPSchema = z.object({
     .array(z.object({ name: z.string().max(100).optional() }))
     .max(20)
     .optional(),
+  status: RsvpAnswerSchema.optional(),
+  note: z.string().trim().max(200).optional(),
 });
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { eventId } = req.query as { eventId: string };
-  const { tenantId } = getSiteConfig();
+  const site = getSiteConfig();
+  const { tenantId } = site;
   const session = await getServerSession(req, res, authOptions);
   const userId = (session as any)?.userId as string | undefined;
 
   if (req.method === "GET") {
-    if (!(await requireEventAccess(req, res, tenantId, eventId))) return;
+    const event = await requireEventAccess(req, res, tenantId, eventId);
+    if (!event) return;
     const guests = await getGuests(tenantId, eventId);
-    return res.status(200).json(guests);
+    // Who was invited and who said no is for the hosts.
+    return res.status(200).json(canEditEvent(event, session) ? guests : toPublicGuests(guests));
   }
 
   if (req.method === "POST") {
@@ -89,31 +108,52 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         });
       }
       const invitedUserId = hostAdd.data.userId;
+      const asInvite = hostAdd.data.invite === true;
       if (invitedUserId) {
         // Only people this host could have found through the suggestions:
-        // members who came to one of their events before (admins: anyone).
+        // members who came to one of their events before, and on the main
+        // site their mutual friends (admins: anyone).
         const isAdmin = (session as any)?.isAdmin ?? false;
         const member = await getUser(invitedUserId);
         const known =
           !!member &&
           !!userId &&
-          (isAdmin || (await hasAttendedHostEvents(tenantId, { userId, isAdmin }, invitedUserId)));
+          (isAdmin ||
+            (await hasAttendedHostEvents(tenantId, { userId, isAdmin }, invitedUserId)) ||
+            (isMainSite(site) && (await getMutualIds(tenantId, userId)).includes(invitedUserId)));
         if (!member || !known) return res.status(404).json({ message: "Member not found" });
 
         const invited = await addGuestOnce(tenantId, eventId, invitedUserId, {
           displayName: member.name,
-          additionalGuests: hostAdd.data.additionalGuests,
+          additionalGuests: asInvite ? [] : hostAdd.data.additionalGuests,
+          status: asInvite ? "invited" : "going",
           addedByHost: true,
         });
         if (!invited) {
           return res.status(409).json({ message: `${member.name} is already on the guest list` });
         }
-        await notifyAddedToEvent(tenantId, event, invitedUserId, {
+        const actor = {
           userId: userId!,
           name: session?.user?.name ?? "A host",
           image: session?.user?.image ?? null,
-        });
+        };
+        if (asInvite) await notifyEventInvite(tenantId, event, invitedUserId, actor);
+        else await notifyAddedToEvent(tenantId, event, invitedUserId, actor);
         return res.status(201).json(invited);
+      }
+
+      if (asInvite) {
+        // Someone without an account: they get a link of their own, which the
+        // host sends them. The token in it is what lets them answer.
+        const inviteToken = newGuestToken();
+        const invited = await addGuest(tenantId, eventId, {
+          displayName: hostAdd.data.displayName.trim(),
+          status: "invited",
+          addedByHost: true,
+          personalInvite: true,
+          editToken: inviteToken,
+        });
+        return res.status(201).json({ ...invited, inviteToken });
       }
 
       const added = await addGuest(tenantId, eventId, {
@@ -127,21 +167,36 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const tenantDefault = tenant?.allowAnonymousGuests ?? true;
     const allowAnon = resolveAnonymousGuests(event, tenantDefault);
 
-    if (!userId && !allowAnon) {
+    // An invitation waiting for this visitor's answer: one sent to their
+    // account, or one a host wrote out by name whose link this browser opened.
+    // A host never answers through a guest's link, only as themselves.
+    const guestToken = canEditEvent(event, session)
+      ? undefined
+      : readGuestToken(req.cookies, eventId);
+    const [accountRow, tokenRow] = await Promise.all([
+      userId ? getExistingRSVP(tenantId, eventId, userId) : null,
+      guestToken ? findOwnGuest(tenantId, eventId, undefined, guestToken) : null,
+    ]);
+    const invitation =
+      accountRow?.status === "invited"
+        ? accountRow
+        : !accountRow && tokenRow?.status === "invited"
+          ? tokenRow
+          : null;
+
+    // Someone a host invited by name can always answer, signed in or not.
+    if (!userId && !allowAnon && !invitation) {
       return res.status(403).json({
         message: "Sign in required to RSVP for this event",
         requires: "auth",
       });
     }
 
-    if (userId) {
-      const existing = await getExistingRSVP(tenantId, eventId, userId);
-      if (existing) {
-        return res.status(409).json({
-          message: "You've already RSVP'd to this event",
-          existing,
-        });
-      }
+    if (accountRow && accountRow.status !== "invited") {
+      return res.status(409).json({
+        message: "You've already RSVP'd to this event",
+        existing: accountRow,
+      });
     }
 
     const result = CreateRSVPSchema.safeParse(req.body);
@@ -154,8 +209,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const rsvp = {
       displayName: result.data.displayName,
-      additionalGuests: result.data.additionalGuests,
+      additionalGuests: result.data.status === "declined" ? [] : result.data.additionalGuests,
+      status: result.data.status,
+      note: result.data.note || undefined,
     };
+
+    if (invitation) {
+      // Answering fills in the row the host made instead of adding a second.
+      const answered = await updateGuest(tenantId, eventId, invitation._id, {
+        additionalGuests: rsvp.additionalGuests,
+        status: rsvp.status,
+        note: rsvp.note ?? "",
+        // A name-only invitation takes the name the guest confirms, and joins
+        // their account if they answer signed in.
+        ...(invitation.userId ? {} : { displayName: rsvp.displayName }),
+        ...(userId && !invitation.userId ? { claimForUserId: userId } : {}),
+      });
+      if (!answered) return res.status(404).json({ message: "Invitation not found" });
+      return res.status(200).json(answered);
+    }
+
     // Not signed in: stamp the RSVP with this browser's token so the guest
     // can come back and change or cancel it.
     const guest = userId
@@ -186,18 +259,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!event) return res.status(404).json({ message: "Event not found" });
 
     const { guestId, ...changes } = result.data;
-    const allowed =
-      canEditEvent(event, session) ||
-      (await guestOwnedBy(
-        tenantId,
-        eventId,
-        guestId,
-        userId,
-        readGuestToken(req.cookies, eventId)
-      ));
-    if (!allowed) return res.status(404).json({ message: "RSVP not found" });
+    const owned = await guestOwnedBy(
+      tenantId,
+      eventId,
+      guestId,
+      userId,
+      readGuestToken(req.cookies, eventId)
+    );
+    if (!owned && !canEditEvent(event, session)) {
+      return res.status(404).json({ message: "RSVP not found" });
+    }
 
-    const updated = await updateGuest(tenantId, eventId, guestId, changes);
+    // Changing their own name-only RSVP while signed in attaches it to the
+    // account, unless the account already has an RSVP here.
+    // Never for a host, who may be editing someone else's row.
+    const claim =
+      owned &&
+      !!userId &&
+      !canEditEvent(event, session) &&
+      !(await getExistingRSVP(tenantId, eventId, userId));
+
+    const updated = await updateGuest(tenantId, eventId, guestId, {
+      ...changes,
+      ...(claim ? { claimForUserId: userId } : {}),
+    });
     if (!updated) return res.status(404).json({ message: "RSVP not found" });
     return res.status(200).json(updated);
   }

@@ -68,7 +68,18 @@ const hintPulse = keyframes`
 
 interface EnvelopeOverlayProps {
   eventTitle: string;
+  // Who the invitation is addressed to, when it was made for one person.
+  guestName?: string | null;
+  // The envelope was tapped open (once).
+  onOpened?: () => void;
   onReveal: () => void;
+}
+
+// "Maria" from "Maria Lopez", when it is short enough to sit on the letter's
+// first line beside "you're invited".
+function addressee(name: string | null | undefined): string | null {
+  const first = name?.trim().split(/\s+/)[0] ?? "";
+  return first.length > 0 && first.length <= 14 ? first : null;
 }
 
 function WaxSeal() {
@@ -140,13 +151,20 @@ function FrontPocket() {
   );
 }
 
-export default function EnvelopeOverlay({ eventTitle, onReveal }: EnvelopeOverlayProps) {
+export default function EnvelopeOverlay({
+  eventTitle,
+  guestName,
+  onOpened,
+  onReveal,
+}: EnvelopeOverlayProps) {
   const [opened, setOpened] = useState(false);
   const [exiting, setExiting] = useState(false);
+  const firstName = addressee(guestName);
 
   function handleOpen() {
     if (opened) return;
     setOpened(true);
+    onOpened?.();
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -197,7 +215,11 @@ export default function EnvelopeOverlay({ eventTitle, onReveal }: EnvelopeOverla
           >
             {/* Envelope */}
             <Box
-              aria-label={opened ? undefined : `Open your invitation to ${eventTitle}`}
+              aria-label={
+                opened
+                  ? undefined
+                  : `${firstName ? `${firstName}, open` : "Open"} your invitation to ${eventTitle}`
+              }
               role={opened ? undefined : "button"}
               sx={{
                 position: "relative",
@@ -290,7 +312,7 @@ export default function EnvelopeOverlay({ eventTitle, onReveal }: EnvelopeOverla
                     lineHeight: 1,
                   }}
                 >
-                  YOU&apos;RE INVITED
+                  {firstName ? `${firstName.toUpperCase()}, ` : ""}YOU&apos;RE INVITED
                 </Typography>
                 <Typography
                   sx={{

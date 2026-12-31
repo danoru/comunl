@@ -169,6 +169,26 @@ export async function notifyAddedToEvent(
   ]);
 }
 
+// A host invited a member, who still has to answer.
+export async function notifyEventInvite(
+  tenantId: string,
+  event: SerializedEvent,
+  guestUserId: string,
+  actor: Actor
+): Promise<void> {
+  if (guestUserId === actor.userId) return;
+  await fanOut(tenantId, [
+    {
+      userId: guestUserId,
+      type: "event_invite",
+      actorName: actor.name,
+      actorImage: actor.image,
+      subject: { kind: "event", id: event.id },
+      message: `${actor.name} invited you to "${event.title.slice(0, 120)}" — can you make it?`,
+    },
+  ]);
+}
+
 export async function notifyNewFollower(
   tenantId: string,
   followeeUserId: string,

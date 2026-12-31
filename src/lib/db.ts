@@ -45,6 +45,7 @@ import {
   type Event,
   type Item,
   type Guest,
+  type NewGuest,
   type Comment,
   type User,
   type DatePoll,
@@ -264,11 +265,21 @@ export async function getGuests(tenantId: string, eventId: string): Promise<Seri
   return parseMany(withId(GuestSchema), docs).map(serializeGuest as any);
 }
 
+// Guest rows by where they stand. Rows written before statuses existed have no
+// `status` field and were all "going", so these match on what a row is *not*
+// rather than on `status: "going"`.
+const IS_GOING: Filter<Document> = { status: { $nin: ["maybe", "declined", "invited"] } };
+// Going or maybe: the people an event should plan around.
+const IS_EXPECTED: Filter<Document> = { status: { $nin: ["declined", "invited"] } };
+// Anyone who has answered, whatever the answer.
+const HAS_ANSWERED: Filter<Document> = { status: { $ne: "invited" } };
+
+// Headcount: people who said they're going, with their plus-ones.
 export async function getGuestCount(tenantId: string, eventId: string): Promise<number> {
   const c = await col("guests");
   const result = await c
     .aggregate([
-      { $match: { tenantId, eventId } },
+      { $match: { tenantId, eventId, ...IS_GOING } },
       { $group: { _id: null, total: { $sum: "$totalCount" } } },
     ])
     .toArray();
@@ -281,7 +292,7 @@ export async function addGuestOnce(
   tenantId: string,
   eventId: string,
   userId: string,
-  data: Omit<Guest, "tenantId" | "eventId" | "totalCount" | "createdAt" | "userId">
+  data: Omit<NewGuest, "userId">
 ): Promise<SerializedGuest | null> {
   const c = await col("guests");
   const totalCount = 1 + (data.additionalGuests?.length ?? 0);
@@ -298,7 +309,7 @@ export async function addGuestOnce(
 export async function addGuest(
   tenantId: string,
   eventId: string,
-  data: Omit<Guest, "tenantId" | "eventId" | "totalCount" | "createdAt">
+  data: NewGuest
 ): Promise<SerializedGuest> {
   const c = await col("guests");
   const totalCount = 1 + (data.additionalGuests?.length ?? 0);
@@ -349,21 +360,115 @@ export async function updateGuest(
   tenantId: string,
   eventId: string,
   guestId: string,
-  data: Partial<Pick<Guest, "displayName" | "additionalGuests">>
+  data: Partial<Pick<Guest, "displayName" | "additionalGuests" | "status" | "note">> & {
+    // Attach the row to an account (a guest answering a personal invite while
+    // signed in). Only ever set on a row that has no account yet.
+    claimForUserId?: string;
+  }
 ): Promise<SerializedGuest | null> {
   const _id = toObjectId(guestId);
   if (!_id) return null;
   const c = await col("guests");
   const set: Record<string, unknown> = {};
+  const unset: Record<string, ""> = {};
   if (data.displayName !== undefined) set.displayName = data.displayName;
-  if (data.additionalGuests !== undefined) {
-    set.additionalGuests = data.additionalGuests;
-    set.totalCount = 1 + data.additionalGuests.length;
+  if (data.status !== undefined) set.status = data.status;
+  if (data.note !== undefined) {
+    if (data.note) set.note = data.note;
+    else unset.note = "";
   }
-  if (Object.keys(set).length > 0) await c.updateOne({ _id, tenantId, eventId }, { $set: set });
+  // Someone who isn't coming brings no one.
+  const additionalGuests = data.status === "declined" ? [] : data.additionalGuests;
+  if (additionalGuests !== undefined) {
+    set.additionalGuests = additionalGuests;
+    set.totalCount = 1 + additionalGuests.length;
+  }
+  const update: Record<string, unknown> = {};
+  if (Object.keys(set).length > 0) update.$set = set;
+  if (Object.keys(unset).length > 0) update.$unset = unset;
+  if (update.$set || update.$unset) await c.updateOne({ _id, tenantId, eventId }, update);
+  if (data.claimForUserId) {
+    await c.updateOne(
+      { _id, tenantId, eventId, userId: null },
+      { $set: { userId: data.claimForUserId } }
+    );
+  }
   const doc = await c.findOne({ _id, tenantId, eventId });
   if (!doc) return null;
   return serializeGuest(parseOne(withId(GuestSchema), doc) as any);
+}
+
+// ── Personal invitations ────────────────────────────────────────────────────
+
+// Does this guest token belong to someone a host invited by name? That link is
+// what lets them into a private event.
+export async function hasPersonalInvite(
+  tenantId: string,
+  eventId: string,
+  token: string | undefined
+): Promise<boolean> {
+  if (!token) return false;
+  const c = await col("guests");
+  return !!(await c.findOne(
+    { tenantId, eventId, editToken: token, personalInvite: true },
+    { projection: { _id: 1 } }
+  ));
+}
+
+// The invited person opened their envelope. Recorded once.
+export async function markInviteOpened(
+  tenantId: string,
+  eventId: string,
+  token: string
+): Promise<void> {
+  const c = await col("guests");
+  await c.updateOne(
+    { tenantId, eventId, editToken: token, personalInvite: true, openedAt: { $exists: false } },
+    { $set: { openedAt: new Date() } }
+  );
+}
+
+// Guest id → link token for every personal invitation on an event. Hosts only:
+// the token is what the invited person's link is made of.
+export async function getPersonalInviteTokens(
+  tenantId: string,
+  eventId: string
+): Promise<Record<string, string>> {
+  const c = await col("guests");
+  const docs = await c
+    .find({ tenantId, eventId, personalInvite: true, editToken: { $type: "string" } })
+    .project({ editToken: 1 })
+    .toArray();
+  return Object.fromEntries(docs.map((d) => [d._id.toString(), d.editToken as string]));
+}
+
+// Someone who RSVP'd by name has since signed in on the same browser: attach
+// those RSVPs, and what they said they'd bring, to the account. Skips events
+// where the account already has an RSVP, and personal invitations: holding
+// someone's link isn't proof of being them, so those join an account only when
+// the guest answers or edits while signed in (see the RSVP API).
+export async function claimGuestRows(
+  tenantId: string,
+  userId: string,
+  held: { eventId: string; token: string }[]
+): Promise<number> {
+  if (held.length === 0) return 0;
+  const [guests, items] = await Promise.all([col("guests"), col("items")]);
+  let claimed = 0;
+  for (const { eventId, token } of held.slice(0, 50)) {
+    if (await guests.findOne({ tenantId, eventId, userId }, { projection: { _id: 1 } })) continue;
+    const result = await guests.updateOne(
+      { tenantId, eventId, editToken: token, userId: null, personalInvite: { $ne: true } },
+      { $set: { userId } }
+    );
+    if (result.modifiedCount === 0) continue;
+    claimed += 1;
+    await items.updateMany(
+      { tenantId, eventId, editToken: token, userId: null },
+      { $set: { userId } }
+    );
+  }
+  return claimed;
 }
 
 export async function getOwnItemIds(
@@ -406,6 +511,8 @@ export interface GuestSuggestion {
   image: string | null;
   // How many of the host's events this person has RSVP'd to.
   events: number;
+  // A mutual follow of the host.
+  friend: boolean;
 }
 
 // People with accounts who have come to this host's events before (admins:
@@ -416,7 +523,9 @@ export async function getGuestSuggestions(
   eventId: string,
   host: { userId: string; isAdmin: boolean },
   query = "",
-  limit = 8
+  limit = 8,
+  // The host's mutual friends, who can be invited without having come before.
+  friendIds: string[] = []
 ): Promise<GuestSuggestion[]> {
   const [events, guests, users] = await Promise.all([col("events"), col("guests"), col("users")]);
 
@@ -429,12 +538,19 @@ export async function getGuestSuggestions(
     ];
   }
   const eventIds = (await events.find(eventFilter).project({ id: 1 }).toArray()).map((e) => e.id);
-  if (eventIds.length === 0) return [];
+  if (eventIds.length === 0 && friendIds.length === 0) return [];
 
   const [counts, already] = await Promise.all([
     guests
       .aggregate([
-        { $match: { tenantId, eventId: { $in: eventIds }, userId: { $type: "string" } } },
+        {
+          $match: {
+            tenantId,
+            eventId: { $in: eventIds },
+            userId: { $type: "string" },
+            ...IS_EXPECTED,
+          },
+        },
         { $group: { _id: "$userId", events: { $addToSet: "$eventId" } } },
         { $project: { events: { $size: "$events" } } },
       ])
@@ -445,6 +561,10 @@ export async function getGuestSuggestions(
   const eventCount = new Map<string, number>(
     counts.filter((c) => !onList.has(c._id) && c._id !== host.userId).map((c) => [c._id, c.events])
   );
+  const friends = new Set(friendIds);
+  for (const id of friends) {
+    if (!onList.has(id) && id !== host.userId && !eventCount.has(id)) eventCount.set(id, 0);
+  }
   if (eventCount.size === 0) return [];
 
   const userFilter: Filter<Document> = { userId: { $in: [...eventCount.keys()] } };
@@ -462,6 +582,7 @@ export async function getGuestSuggestions(
       handle: (u.handle as string | undefined) ?? null,
       image: (u.image as string | undefined) ?? null,
       events: eventCount.get(u.userId) ?? 0,
+      friend: friends.has(u.userId),
     }))
     .sort((a, b) => b.events - a.events || a.name.localeCompare(b.name))
     .slice(0, limit);
@@ -486,7 +607,7 @@ export async function hasAttendedHostEvents(
   ).map((e) => e.id);
   if (eventIds.length === 0) return false;
   return !!(await guests.findOne(
-    { tenantId, eventId: { $in: eventIds }, userId: memberUserId },
+    { tenantId, eventId: { $in: eventIds }, userId: memberUserId, ...IS_EXPECTED },
     { projection: { _id: 1 } }
   ));
 }
@@ -513,7 +634,7 @@ export async function getAdminUsers(tenantId: string): Promise<AdminUserRow[]> {
     users.find({ tenantId }).sort({ createdAt: -1 }).limit(2000).toArray(),
     guests
       .aggregate([
-        { $match: { tenantId, userId: { $type: "string" } } },
+        { $match: { tenantId, userId: { $type: "string" }, ...HAS_ANSWERED } },
         { $group: { _id: "$userId", n: { $sum: 1 } } },
       ])
       .toArray(),
@@ -716,7 +837,7 @@ export async function updateUser(
 export async function getDietaryAlerts(tenantId: string, eventId: string): Promise<string[]> {
   const guestCol = await col("guests");
   const guests = await guestCol
-    .find({ tenantId, eventId, userId: { $exists: true, $ne: null } })
+    .find({ tenantId, eventId, userId: { $exists: true, $ne: null }, ...IS_EXPECTED })
     .toArray();
 
   const userIds = [...new Set(guests.map((g) => g.userId).filter(Boolean))];
@@ -1258,7 +1379,7 @@ async function getLoopFunnel(tenantId: string) {
         .aggregate<{
           total: number;
         }>([
-          { $match: { tenantId, eventId: { $in: convertedEventIds } } },
+          { $match: { tenantId, eventId: { $in: convertedEventIds }, ...IS_GOING } },
           { $group: { _id: null, total: { $sum: "$totalCount" } } },
         ])
         .toArray()
@@ -1340,7 +1461,10 @@ export async function getAdminDashboard(
     guests
       .aggregate<{
         total: number;
-      }>([{ $match: { tenantId } }, { $group: { _id: null, total: { $sum: "$totalCount" } } }])
+      }>([
+        { $match: { tenantId, ...IS_GOING } },
+        { $group: { _id: null, total: { $sum: "$totalCount" } } },
+      ])
       .toArray(),
     intents.countDocuments({ tenantId }),
     intents.countDocuments({ tenantId, status: "open" }),
@@ -1365,7 +1489,7 @@ export async function getAdminDashboard(
           _id: string;
           total: number;
         }>([
-          { $match: { tenantId, eventId: { $in: recentEventIds } } },
+          { $match: { tenantId, eventId: { $in: recentEventIds }, ...IS_GOING } },
           { $group: { _id: "$eventId", total: { $sum: "$totalCount" } } },
         ])
         .toArray()

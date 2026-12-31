@@ -10,6 +10,7 @@ export const NotificationTypeSchema = z.enum([
   "new_follower",
   "event_update",
   "added_to_event",
+  "event_invite",
 ]);
 
 export const NotificationSchema = z.object({

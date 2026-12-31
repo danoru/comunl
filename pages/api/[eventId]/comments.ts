@@ -70,7 +70,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await notifyEventUpdate(
         tenantId,
         event,
-        guests.map((g) => g.userId).filter((id): id is string => !!id),
+        // Everyone on the list except people who said they can't make it.
+        guests
+          .filter((g) => g.status !== "declined")
+          .map((g) => g.userId)
+          .filter((id): id is string => !!id),
         {
           userId,
           name: session?.user?.name ?? result.data.displayName,

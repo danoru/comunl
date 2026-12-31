@@ -15,11 +15,13 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { useSession, signIn } from "next-auth/react";
 import React, { useState } from "react";
 
-import type { SerializedGuest } from "../../models";
+import type { RsvpAnswer, SerializedGuest } from "../../models";
 import { tokens } from "../../styles/theme";
 import ConfirmDialog from "../ConfirmDialog";
 import { apiErrorMessage, useToast } from "../Toast";
@@ -39,13 +41,40 @@ const PIP_COLORS = [
 
 interface GuestListProps {
   guests: SerializedGuest[];
-  totalCount: number;
+  // Hosts also see who can't make it and who hasn't answered yet.
+  showAll?: boolean;
 }
 
-export function GuestList({ guests }: GuestListProps) {
+function GroupLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <Typography
+      sx={{
+        color: tokens.muted,
+        fontSize: "0.75rem",
+        fontWeight: 700,
+        letterSpacing: "0.06em",
+        textTransform: "uppercase",
+        mb: 1,
+      }}
+    >
+      {children}
+    </Typography>
+  );
+}
+
+function headcount(guests: SerializedGuest[]): number {
+  return guests.reduce((sum, g) => sum + g.totalCount, 0);
+}
+
+export function GuestList({ guests, showAll = false }: GuestListProps) {
   const [expandedGuest, setExpandedGuest] = useState<string | null>(null);
 
-  if (guests.length === 0) {
+  const going = guests.filter((g) => g.status === "going");
+  const maybe = guests.filter((g) => g.status === "maybe");
+  const declined = showAll ? guests.filter((g) => g.status === "declined") : [];
+  const invited = showAll ? guests.filter((g) => g.status === "invited") : [];
+
+  if (going.length + maybe.length + declined.length + invited.length === 0) {
     return (
       <Typography sx={{ fontStyle: "italic", color: tokens.mutedLight }} variant="caption">
         No one yet — be the first!
@@ -53,134 +82,286 @@ export function GuestList({ guests }: GuestListProps) {
     );
   }
 
-  return (
+  const chips = (list: SerializedGuest[], tentative: boolean) => (
     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-      {guests.map((guest, i) => {
-        const additionalGuests = guest.additionalGuests ?? [];
-        const hasAdditional = additionalGuests.length > 0;
-        const namedAdditional = additionalGuests.filter((g) => g.name);
-        const isExpanded = expandedGuest === guest._id;
-
-        return (
-          <Box key={guest._id}>
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 0.75,
-                background: "#fff",
-                border: `1.5px solid ${tokens.border}`,
-                borderRadius: "100px",
-                pl: 0.625,
-                pr: hasAdditional ? 0.75 : 1.75,
-                py: 0.5,
-                cursor: hasAdditional ? "pointer" : "default",
-              }}
-              onClick={() => hasAdditional && setExpandedGuest(isExpanded ? null : guest._id)}
-            >
-              {guest.userId ? (
-                <Avatar
-                  src={undefined}
-                  sx={{
-                    width: 26,
-                    height: 26,
-                    fontSize: "0.6875rem",
-                    background: PIP_COLORS[i % PIP_COLORS.length],
-                  }}
-                >
-                  {guest.displayName[0]?.toUpperCase()}
-                </Avatar>
-              ) : (
-                <Box
-                  sx={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: "50%",
-                    background: PIP_COLORS[i % PIP_COLORS.length],
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: "0.6875rem",
-                    fontWeight: 700,
-                    color: "#fff",
-                    flexShrink: 0,
-                  }}
-                >
-                  {guest.displayName[0]?.toUpperCase() ?? "?"}
-                </Box>
-              )}
-
-              <Typography sx={{ fontSize: "0.875rem", fontWeight: 500 }}>
-                {guest.displayName}
-              </Typography>
-
-              {hasAdditional && (
-                <Chip
-                  label={`+${additionalGuests.length}`}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: "0.7rem",
-                    fontWeight: 700,
-                    background: tokens.orangeGlow,
-                    color: tokens.orange,
-                    ml: 0.25,
-                  }}
-                />
-              )}
-
-              {namedAdditional.length > 0 && (
-                <IconButton
-                  aria-label={
-                    isExpanded
-                      ? `Hide ${guest.displayName}'s guests`
-                      : `Show ${guest.displayName}'s guests`
-                  }
-                  size="small"
-                  sx={{ p: 0.25, ml: -0.25 }}
-                >
-                  {isExpanded ? (
-                    <ExpandLessRoundedIcon sx={{ fontSize: 16, color: tokens.muted }} />
-                  ) : (
-                    <ExpandMoreRoundedIcon sx={{ fontSize: 16, color: tokens.muted }} />
-                  )}
-                </IconButton>
-              )}
-            </Box>
-
-            {namedAdditional.length > 0 && (
-              <Collapse in={isExpanded}>
-                <Box
-                  sx={{
-                    pl: 4,
-                    pt: 0.75,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 0.5,
-                  }}
-                >
-                  {namedAdditional.map((g, j) => (
-                    <Typography key={j} sx={{ color: tokens.muted }} variant="caption">
-                      + {g.name}
-                    </Typography>
-                  ))}
-                </Box>
-              </Collapse>
-            )}
-          </Box>
-        );
-      })}
+      {list.map((guest, i) => (
+        <GuestChip
+          key={guest._id}
+          color={PIP_COLORS[i % PIP_COLORS.length]}
+          expanded={expandedGuest === guest._id}
+          guest={guest}
+          tentative={tentative}
+          onToggle={() => setExpandedGuest(expandedGuest === guest._id ? null : guest._id)}
+        />
+      ))}
     </Box>
+  );
+
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      {going.length > 0 ? (
+        chips(going, false)
+      ) : (
+        <Typography sx={{ fontStyle: "italic", color: tokens.mutedLight }} variant="caption">
+          No one has said yes yet.
+        </Typography>
+      )}
+
+      {maybe.length > 0 && (
+        <Box>
+          <GroupLabel>Maybe ({headcount(maybe)})</GroupLabel>
+          {chips(maybe, true)}
+        </Box>
+      )}
+
+      {declined.length > 0 && (
+        <Box>
+          <GroupLabel>Can&apos;t make it ({declined.length})</GroupLabel>
+          <Typography sx={{ color: tokens.muted, fontSize: "0.875rem" }}>
+            {declined.map((g) => g.displayName).join(", ")}
+          </Typography>
+        </Box>
+      )}
+
+      {invited.length > 0 && (
+        <Box>
+          <GroupLabel>Invited, no reply yet ({invited.length})</GroupLabel>
+          <Typography sx={{ color: tokens.muted, fontSize: "0.875rem" }}>
+            {invited.map((g) => g.displayName).join(", ")}
+          </Typography>
+        </Box>
+      )}
+
+      {declined.length + invited.length > 0 && (
+        <Typography sx={{ color: tokens.mutedLight }} variant="caption">
+          Only hosts see who was invited and who can&apos;t make it.
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+interface GuestChipProps {
+  guest: SerializedGuest;
+  color: string;
+  // A "maybe": drawn lighter, with a dashed outline.
+  tentative: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+function GuestChip({ guest, color, tentative, expanded, onToggle }: GuestChipProps) {
+  const additionalGuests = guest.additionalGuests ?? [];
+  const hasAdditional = additionalGuests.length > 0;
+  const namedAdditional = additionalGuests.filter((g) => g.name);
+
+  return (
+    <Box>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 0.75,
+          background: tentative ? "transparent" : "#fff",
+          border: `1.5px ${tentative ? "dashed" : "solid"} ${tokens.border}`,
+          borderRadius: "100px",
+          pl: 0.625,
+          pr: hasAdditional ? 0.75 : 1.75,
+          py: 0.5,
+          cursor: hasAdditional ? "pointer" : "default",
+        }}
+        onClick={() => hasAdditional && onToggle()}
+      >
+        <Avatar
+          sx={{
+            width: 26,
+            height: 26,
+            fontSize: "0.6875rem",
+            fontWeight: 700,
+            background: color,
+            opacity: tentative ? 0.6 : 1,
+          }}
+        >
+          {guest.displayName[0]?.toUpperCase() ?? "?"}
+        </Avatar>
+
+        <Typography
+          sx={{
+            fontSize: "0.875rem",
+            fontWeight: 500,
+            color: tentative ? tokens.muted : undefined,
+          }}
+        >
+          {guest.displayName}
+        </Typography>
+
+        {hasAdditional && (
+          <Chip
+            label={`+${additionalGuests.length}`}
+            size="small"
+            sx={{
+              height: 20,
+              fontSize: "0.7rem",
+              fontWeight: 700,
+              background: tokens.orangeGlow,
+              color: tokens.orange,
+              ml: 0.25,
+            }}
+          />
+        )}
+
+        {namedAdditional.length > 0 && (
+          <IconButton
+            aria-label={
+              expanded ? `Hide ${guest.displayName}'s guests` : `Show ${guest.displayName}'s guests`
+            }
+            size="small"
+            sx={{ p: 0.25, ml: -0.25 }}
+          >
+            {expanded ? (
+              <ExpandLessRoundedIcon sx={{ fontSize: 16, color: tokens.muted }} />
+            ) : (
+              <ExpandMoreRoundedIcon sx={{ fontSize: 16, color: tokens.muted }} />
+            )}
+          </IconButton>
+        )}
+      </Box>
+
+      {namedAdditional.length > 0 && (
+        <Collapse in={expanded}>
+          <Box sx={{ pl: 4, pt: 0.75, display: "flex", flexDirection: "column", gap: 0.5 }}>
+            {namedAdditional.map((g, j) => (
+              <Typography key={j} sx={{ color: tokens.muted }} variant="caption">
+                + {g.name}
+              </Typography>
+            ))}
+          </Box>
+        </Collapse>
+      )}
+    </Box>
+  );
+}
+
+const ANSWERS: { value: RsvpAnswer; label: string }[] = [
+  { value: "going", label: "Going" },
+  { value: "maybe", label: "Maybe" },
+  { value: "declined", label: "Can't go" },
+];
+
+// The three answers, as one row of buttons.
+function AnswerToggle({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: RsvpAnswer;
+  disabled?: boolean;
+  onChange: (value: RsvpAnswer) => void;
+}) {
+  return (
+    <ToggleButtonGroup
+      exclusive
+      fullWidth
+      aria-label="Your answer"
+      disabled={disabled}
+      size="small"
+      value={value}
+      onChange={(_, next: RsvpAnswer | null) => next && onChange(next)}
+    >
+      {ANSWERS.map((a) => (
+        <ToggleButton
+          key={a.value}
+          sx={{
+            textTransform: "none",
+            fontWeight: 600,
+            fontSize: "0.9375rem",
+            py: 1,
+            color: tokens.navy,
+            borderColor: tokens.border,
+            "&.Mui-selected, &.Mui-selected:hover": { background: tokens.navy, color: "#fff" },
+          }}
+          value={a.value}
+        >
+          {a.label}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  );
+}
+
+// "Who else is coming" rows, shared by the RSVP sheet and the edit dialog.
+function PlusOnes({
+  value,
+  onChange,
+}: {
+  value: { name: string }[];
+  onChange: (next: { name: string }[]) => void;
+}) {
+  return (
+    <>
+      {value.map((g, i) => (
+        <Box key={i} sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          <TextField
+            fullWidth
+            placeholder={`Guest ${i + 1} name (optional)`}
+            size="small"
+            slotProps={{ htmlInput: { maxLength: 100 } }}
+            value={g.name}
+            onChange={(e) =>
+              onChange(value.map((x, j) => (j === i ? { name: e.target.value } : x)))
+            }
+          />
+          <IconButton
+            aria-label={`Remove guest ${i + 1}`}
+            size="small"
+            onClick={() => onChange(value.filter((_, j) => j !== i))}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
+      ))}
+
+      <Button
+        disabled={value.length >= MAX_ADDITIONAL}
+        size="small"
+        startIcon={<AddRoundedIcon />}
+        sx={{
+          alignSelf: "flex-start",
+          borderRadius: 100,
+          borderColor: tokens.border,
+          color: tokens.muted,
+        }}
+        variant="outlined"
+        onClick={() => onChange([...value, { name: "" }])}
+      >
+        Add another guest
+      </Button>
+    </>
+  );
+}
+
+function NoteField({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return (
+    <TextField
+      fullWidth
+      label="Note for the host (optional)"
+      size="small"
+      slotProps={{ htmlInput: { maxLength: 200 } }}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }
 
 interface RSVPBarProps {
   eventId: string;
+  // People going (with their plus-ones), and people who said maybe.
   totalCount: number;
+  maybeCount: number;
   eventTitle: string;
   eventDate: string;
   allowAnonymous: boolean;
-  // This visitor's own RSVP, if they have one (they can then edit or cancel it).
+  // This visitor's own RSVP or unanswered invitation, if they have one.
   myGuest: SerializedGuest | null;
   onRSVP: (guest: SerializedGuest) => void;
   onUpdated: (guest: SerializedGuest) => void;
@@ -196,14 +377,19 @@ interface EditRsvpDialogProps {
   guest: SerializedGuest;
   onClose: () => void;
   onSaved: (guest: SerializedGuest) => void;
+  // Take the RSVP off the list altogether. Not offered on a personal
+  // invitation, whose link would stop working.
+  onRemove?: () => void;
 }
 
-// Change the plus-ones (and, for guests without an account, the name) on an
-// RSVP the viewer already made.
-function EditRsvpDialog({ open, eventId, guest, onClose, onSaved }: EditRsvpDialogProps) {
+// Change the answer, the plus-ones and (for guests without an account) the
+// name on an RSVP the viewer already made.
+function EditRsvpDialog({ open, eventId, guest, onClose, onSaved, onRemove }: EditRsvpDialogProps) {
   const toast = useToast();
   const hasAccount = !!guest.userId;
   const [name, setName] = useState(guest.displayName);
+  const [answer, setAnswer] = useState<RsvpAnswer>("going");
+  const [note, setNote] = useState("");
   const [additional, setAdditional] = useState<{ name: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -211,6 +397,8 @@ function EditRsvpDialog({ open, eventId, guest, onClose, onSaved }: EditRsvpDial
   React.useEffect(() => {
     if (!open) return;
     setName(guest.displayName);
+    setAnswer(guest.status === "invited" ? "going" : guest.status);
+    setNote(guest.note ?? "");
     setAdditional((guest.additionalGuests ?? []).map((g) => ({ name: g.name ?? "" })));
     setError("");
   }, [open, guest]);
@@ -231,7 +419,12 @@ function EditRsvpDialog({ open, eventId, guest, onClose, onSaved }: EditRsvpDial
         body: JSON.stringify({
           guestId: guest._id,
           ...(hasAccount ? {} : { displayName }),
-          additionalGuests: additional.map((g) => ({ name: g.name.trim() || undefined })),
+          status: answer,
+          note: answer === "going" ? "" : note.trim(),
+          additionalGuests:
+            answer === "declined"
+              ? []
+              : additional.map((g) => ({ name: g.name.trim() || undefined })),
         }),
       });
       if (!res.ok) {
@@ -263,6 +456,8 @@ function EditRsvpDialog({ open, eventId, guest, onClose, onSaved }: EditRsvpDial
       </DialogTitle>
       <DialogContent>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, pt: 1 }}>
+          <AnswerToggle disabled={saving} value={answer} onChange={setAnswer} />
+
           {!hasAccount && (
             <TextField
               fullWidth
@@ -274,53 +469,33 @@ function EditRsvpDialog({ open, eventId, guest, onClose, onSaved }: EditRsvpDial
             />
           )}
 
-          <Typography sx={{ color: tokens.muted, fontSize: "0.9375rem" }}>
-            Who else is coming with you? Leave names blank for anonymous guests.
-          </Typography>
+          {answer !== "going" && <NoteField value={note} onChange={setNote} />}
 
-          {additional.map((g, i) => (
-            <Box key={i} sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-              <TextField
-                fullWidth
-                placeholder={`Guest ${i + 1} name (optional)`}
-                size="small"
-                value={g.name}
-                onChange={(e) =>
-                  setAdditional((prev) =>
-                    prev.map((x, j) => (j === i ? { name: e.target.value } : x))
-                  )
-                }
-              />
-              <IconButton
-                aria-label={`Remove guest ${i + 1}`}
-                size="small"
-                onClick={() => setAdditional((prev) => prev.filter((_, j) => j !== i))}
-              >
-                <CloseIcon fontSize="small" />
-              </IconButton>
-            </Box>
-          ))}
-
-          <Button
-            disabled={additional.length >= MAX_ADDITIONAL}
-            size="small"
-            startIcon={<AddRoundedIcon />}
-            sx={{
-              alignSelf: "flex-start",
-              borderRadius: 100,
-              borderColor: tokens.border,
-              color: tokens.muted,
-            }}
-            variant="outlined"
-            onClick={() => setAdditional((prev) => [...prev, { name: "" }])}
-          >
-            Add another guest
-          </Button>
+          {answer !== "declined" && (
+            <>
+              <Typography sx={{ color: tokens.muted, fontSize: "0.9375rem" }}>
+                Who else is coming with you? Leave names blank for anonymous guests.
+              </Typography>
+              <PlusOnes value={additional} onChange={setAdditional} />
+            </>
+          )}
 
           {error && (
             <Alert severity="error" sx={{ borderRadius: "10px" }}>
               {error}
             </Alert>
+          )}
+
+          {onRemove && (
+            <Button
+              disabled={saving}
+              size="small"
+              sx={{ alignSelf: "flex-start", color: tokens.muted, fontSize: "0.8125rem", px: 0 }}
+              variant="text"
+              onClick={onRemove}
+            >
+              Remove my RSVP altogether
+            </Button>
           )}
         </Box>
       </DialogContent>
@@ -339,6 +514,7 @@ function EditRsvpDialog({ open, eventId, guest, onClose, onSaved }: EditRsvpDial
 export function RSVPBar({
   eventId,
   totalCount,
+  maybeCount,
   eventTitle,
   eventDate,
   allowAnonymous,
@@ -358,6 +534,8 @@ export function RSVPBar({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"rsvp" | "additional" | "done">("rsvp");
   const [anonName, setAnonName] = useState("");
+  const [answer, setAnswer] = useState<RsvpAnswer>("going");
+  const [note, setNote] = useState("");
   const [additional, setAdditional] = useState<{ name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -365,6 +543,17 @@ export function RSVPBar({
   const [editOpen, setEditOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+
+  // A host's invitation this visitor hasn't answered yet; answering it works
+  // like a first RSVP. Anything else in `myGuest` is an answer they gave.
+  const invitation = myGuest?.status === "invited" ? myGuest : null;
+  const myAnswer = myGuest && !invitation ? myGuest : null;
+  // Someone invited by name can answer without an account even when the event
+  // otherwise asks guests to sign in.
+  const canUseName = allowAnonymous || !!invitation;
+  const canAnswer = isSignedIn || canUseName;
 
   React.useEffect(() => {
     if (!open) return;
@@ -387,29 +576,15 @@ export function RSVPBar({
 
   function handleOpen() {
     setStep("rsvp");
+    setAnswer("going");
+    setNote("");
+    setAdditional([]);
+    setAnonName(invitation && !isSignedIn ? invitation.displayName : "");
     setOpen(true);
     setError("");
   }
   function handleClose() {
     setOpen(false);
-    setTimeout(() => {
-      setStep("rsvp");
-      setAnonName("");
-      setAdditional([]);
-      setError("");
-    }, 300);
-  }
-
-  function addAdditionalSlot() {
-    setAdditional((prev) => [...prev, { name: "" }]);
-  }
-
-  function updateAdditional(index: number, name: string) {
-    setAdditional((prev) => prev.map((g, i) => (i === index ? { name } : g)));
-  }
-
-  function removeAdditional(index: number) {
-    setAdditional((prev) => prev.filter((_, i) => i !== index));
   }
 
   async function handleSubmit() {
@@ -429,9 +604,12 @@ export function RSVPBar({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           displayName,
-          additionalGuests: additional.map((g) => ({
-            name: g.name.trim() || undefined,
-          })),
+          status: answer,
+          note: answer === "going" ? undefined : note.trim() || undefined,
+          additionalGuests:
+            answer === "declined"
+              ? []
+              : additional.map((g) => ({ name: g.name.trim() || undefined })),
         }),
       });
 
@@ -454,9 +632,45 @@ export function RSVPBar({
     }
   }
 
-  async function handleCancelRsvp() {
+  // From the first step: a "can't go" is sent straight away; going and maybe
+  // go on to the plus-ones.
+  function handleNext() {
+    if (!isSignedIn && !anonName.trim()) {
+      setError("Please enter your name.");
+      return;
+    }
+    setError("");
+    if (answer === "declined") handleSubmit();
+    else setStep("additional");
+  }
+
+  // "Can't make it": the RSVP stays, marked as a no, so the host knows.
+  async function handleDecline() {
     if (!myGuest || cancelling) return;
     setCancelling(true);
+    try {
+      const res = await fetch(`/api/${eventId}/rsvp`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guestId: myGuest._id, status: "declined" }),
+      });
+      if (!res.ok) {
+        toast.error(await apiErrorMessage(res, "Couldn't update your RSVP. Try again."));
+        return;
+      }
+      onUpdated(await res.json());
+      setCancelOpen(false);
+      toast.success("Got it — you can't make it");
+    } catch {
+      toast.error("Couldn't update your RSVP. Try again.");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  async function handleRemoveRsvp() {
+    if (!myGuest || removing) return;
+    setRemoving(true);
     try {
       const res = await fetch(`/api/${eventId}/rsvp`, {
         method: "DELETE",
@@ -464,21 +678,41 @@ export function RSVPBar({
         body: JSON.stringify({ guestId: myGuest._id }),
       });
       if (!res.ok) {
-        toast.error(await apiErrorMessage(res, "Couldn't cancel your RSVP. Try again."));
+        toast.error(await apiErrorMessage(res, "Couldn't remove your RSVP. Try again."));
         return;
       }
       onCancelled(myGuest._id);
-      setCancelOpen(false);
-      toast.success("RSVP cancelled");
+      setRemoveOpen(false);
+      setEditOpen(false);
+      toast.success("RSVP removed");
     } catch {
-      toast.error("Couldn't cancel your RSVP. Try again.");
+      toast.error("Couldn't remove your RSVP. Try again.");
     } finally {
-      setCancelling(false);
+      setRemoving(false);
     }
   }
 
   const plusCount = myGuest?.additionalGuests?.length ?? 0;
-  const countLabel = totalCount === 1 ? "1 person has RSVP'd" : `${totalCount} people have RSVP'd`;
+  const countLabel =
+    totalCount === 0 && maybeCount === 0
+      ? "No RSVPs yet"
+      : [`${totalCount} going`, maybeCount > 0 ? `${maybeCount} maybe` : null]
+          .filter(Boolean)
+          .join(" · ");
+  // Two buttons (Edit, Can't make it) unless they've already said no.
+  const twoButtons = !!myAnswer && myAnswer.status !== "declined";
+  const invitedFirstName = invitation?.displayName.trim().split(/\s+/)[0];
+  const statusLine = !myAnswer
+    ? invitedFirstName
+      ? `${invitedFirstName}, are you coming?`
+      : "Are you coming?"
+    : myAnswer.status === "declined"
+      ? "You can't make it"
+      : myAnswer.status === "maybe"
+        ? `You're a maybe${plusCount > 0 ? ` +${plusCount}` : ""}`
+        : compact
+          ? `You're going${plusCount > 0 ? ` +${plusCount}` : ""}`
+          : `You're going · ${plusCount > 0 ? `you + ${plusCount}` : "just you"}`;
 
   return (
     <>
@@ -499,8 +733,8 @@ export function RSVPBar({
                 borderRadius: "16px",
                 p: "16px 20px",
                 // With two buttons the text has no room beside them on a phone.
-                flexDirection: { xs: myGuest ? "column" : "row", sm: "row" },
-                alignItems: { xs: myGuest ? "stretch" : "center", sm: "center" },
+                flexDirection: { xs: twoButtons ? "column" : "row", sm: "row" },
+                alignItems: { xs: twoButtons ? "stretch" : "center", sm: "center" },
                 mb: 3.5,
               }),
         }}
@@ -514,17 +748,22 @@ export function RSVPBar({
               mb: 0.25,
             }}
           >
-            {myGuest
-              ? compact
-                ? `You're going${plusCount > 0 ? ` +${plusCount}` : ""}`
-                : `You're going · ${plusCount > 0 ? `you + ${plusCount}` : "just you"}`
-              : "Are you coming?"}
+            {statusLine}
           </Typography>
           <Typography sx={{ color: "rgba(255,255,255,0.5)", fontSize: "0.8125rem" }}>
             {countLabel}
           </Typography>
         </Box>
-        {myGuest ? (
+        {myAnswer?.status === "declined" ? (
+          <Button
+            size="small"
+            sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+            variant="contained"
+            onClick={() => setEditOpen(true)}
+          >
+            Change
+          </Button>
+        ) : myAnswer ? (
           <Box
             sx={{ display: "flex", gap: 1, flexShrink: 0, flexWrap: compact ? "nowrap" : "wrap" }}
           >
@@ -555,29 +794,39 @@ export function RSVPBar({
             variant="contained"
             onClick={handleOpen}
           >
-            {compact ? "RSVP" : "I'm Attending →"}
+            {compact ? "RSVP" : "RSVP →"}
           </Button>
         )}
       </Box>
 
-      {myGuest && (
+      {myAnswer && (
         <>
           <EditRsvpDialog
             eventId={eventId}
-            guest={myGuest}
+            guest={myAnswer}
             open={editOpen}
             onClose={() => setEditOpen(false)}
+            onRemove={myAnswer.personalInvite ? undefined : () => setRemoveOpen(true)}
             onSaved={onUpdated}
           />
           <ConfirmDialog
-            destructive
-            body="You'll come off the guest list. You can RSVP again any time."
+            body="The host will see that you can't come. You can change your answer any time."
             busy={cancelling}
-            confirmLabel="Cancel RSVP"
+            confirmLabel="Can't make it"
             open={cancelOpen}
             title="Can't make it?"
             onCancel={() => setCancelOpen(false)}
-            onConfirm={handleCancelRsvp}
+            onConfirm={handleDecline}
+          />
+          <ConfirmDialog
+            destructive
+            body="You'll come off the list completely, as if you never answered."
+            busy={removing}
+            confirmLabel="Remove RSVP"
+            open={removeOpen}
+            title="Remove your RSVP?"
+            onCancel={() => setRemoveOpen(false)}
+            onConfirm={handleRemoveRsvp}
           />
         </>
       )}
@@ -612,7 +861,13 @@ export function RSVPBar({
         >
           <Box>
             <Typography sx={{ fontSize: "1.75rem" }} variant="h3">
-              {step === "done" ? "You're in! 🎉" : "RSVP"}
+              {step !== "done"
+                ? "RSVP"
+                : answer === "going"
+                  ? "You're in! 🎉"
+                  : answer === "maybe"
+                    ? "Maybe it is"
+                    : "Sorry you can't make it"}
             </Typography>
             {step !== "done" && (
               <Typography variant="caption">
@@ -628,10 +883,17 @@ export function RSVPBar({
         <DialogContent sx={{ pt: 2, pb: "env(safe-area-inset-bottom, 16px)" }}>
           {step === "done" ? (
             <Box sx={{ textAlign: "center", py: 3 }}>
-              <Typography sx={{ fontSize: "3rem", mb: 1.5 }}>🎉</Typography>
+              <Typography sx={{ fontSize: "3rem", mb: 1.5 }}>
+                {answer === "going" ? "🎉" : answer === "maybe" ? "🤞" : "💌"}
+              </Typography>
               <Typography sx={{ color: tokens.muted, mb: 3 }}>
-                See you at {eventTitle}!
-                {additional.length > 0 &&
+                {answer === "going"
+                  ? `See you at ${eventTitle}!`
+                  : answer === "maybe"
+                    ? "You're down as a maybe. Change your answer any time."
+                    : "Thanks for letting the host know. You can change your answer any time."}
+                {answer !== "declined" &&
+                  additional.length > 0 &&
                   ` You're bringing ${additional.length} additional ${additional.length === 1 ? "guest" : "guests"}.`}
               </Typography>
               <Button fullWidth variant="contained" onClick={handleClose}>
@@ -645,39 +907,7 @@ export function RSVPBar({
                 guests.
               </Typography>
 
-              {additional.map((g, i) => (
-                <Box key={i} sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                  <TextField
-                    fullWidth
-                    placeholder={`Guest ${i + 1} name (optional)`}
-                    size="small"
-                    value={g.name}
-                    onChange={(e) => updateAdditional(i, e.target.value)}
-                  />
-                  <IconButton
-                    aria-label={`Remove guest ${i + 1}`}
-                    size="small"
-                    onClick={() => removeAdditional(i)}
-                  >
-                    <CloseIcon fontSize="small" />
-                  </IconButton>
-                </Box>
-              ))}
-
-              <Button
-                size="small"
-                startIcon={<AddRoundedIcon />}
-                sx={{
-                  alignSelf: "flex-start",
-                  borderRadius: 100,
-                  borderColor: tokens.border,
-                  color: tokens.muted,
-                }}
-                variant="outlined"
-                onClick={addAdditionalSlot}
-              >
-                Add another guest
-              </Button>
+              <PlusOnes value={additional} onChange={setAdditional} />
 
               <Divider sx={{ my: 0.5 }} />
 
@@ -690,17 +920,21 @@ export function RSVPBar({
               >
                 {loading ? "Saving…" : "Confirm RSVP →"}
               </Button>
-              <Button
-                disabled={loading}
-                sx={{ color: tokens.muted, fontSize: "0.8125rem" }}
-                variant="text"
-                onClick={handleSubmit}
-              >
-                Just me — skip this
-              </Button>
+              {additional.length === 0 && (
+                <Button
+                  disabled={loading}
+                  sx={{ color: tokens.muted, fontSize: "0.8125rem" }}
+                  variant="text"
+                  onClick={handleSubmit}
+                >
+                  Just me — skip this
+                </Button>
+              )}
             </Box>
           ) : (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, pb: 2 }}>
+              {canAnswer && <AnswerToggle disabled={loading} value={answer} onChange={setAnswer} />}
+
               {isSignedIn ? (
                 <Box
                   sx={{
@@ -724,22 +958,17 @@ export function RSVPBar({
                     </Typography>
                   </Box>
                 </Box>
-              ) : allowAnonymous ? (
+              ) : canUseName ? (
                 <TextField
-                  autoFocus
                   fullWidth
+                  autoFocus={!invitation}
                   error={!!error}
                   label="Your name *"
+                  slotProps={{ htmlInput: { maxLength: 100 } }}
                   value={anonName}
                   onChange={(e) => setAnonName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key !== "Enter") return;
-                    if (!anonName.trim()) {
-                      setError("Please enter your name.");
-                      return;
-                    }
-                    setError("");
-                    setStep("additional");
+                    if (e.key === "Enter") handleNext();
                   }}
                 />
               ) : (
@@ -753,7 +982,9 @@ export function RSVPBar({
                 </Box>
               )}
 
-              {!isSignedIn && allowAnonymous && (
+              {canAnswer && answer !== "going" && <NoteField value={note} onChange={setNote} />}
+
+              {!isSignedIn && canUseName && (
                 <Box
                   sx={{
                     display: "flex",
@@ -790,21 +1021,15 @@ export function RSVPBar({
                 </Alert>
               )}
 
-              {(isSignedIn || allowAnonymous) && (
+              {canAnswer && (
                 <Button
                   fullWidth
+                  disabled={loading}
                   size="large"
                   variant="contained"
-                  onClick={() => {
-                    if (!isSignedIn && !anonName.trim()) {
-                      setError("Please enter your name.");
-                      return;
-                    }
-                    setError("");
-                    setStep("additional");
-                  }}
+                  onClick={handleNext}
                 >
-                  Next →
+                  {answer === "declined" ? (loading ? "Saving…" : "Send my answer") : "Next →"}
                 </Button>
               )}
             </Box>

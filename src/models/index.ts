@@ -27,9 +27,21 @@ export {
   AdditionalGuestSchema,
   SerializedGuestSchema,
   CreateGuestSchema,
+  GuestStatusSchema,
+  RsvpAnswerSchema,
+  isGoing,
   serializeGuest,
+  toPublicGuests,
 } from "./guest";
-export type { Guest, AdditionalGuest, SerializedGuest, CreateGuest } from "./guest";
+export type {
+  Guest,
+  AdditionalGuest,
+  SerializedGuest,
+  CreateGuest,
+  GuestStatus,
+  NewGuest,
+  RsvpAnswer,
+} from "./guest";
 
 // ── Comment ────────────────────────────────────────────────────────────────
 export {
